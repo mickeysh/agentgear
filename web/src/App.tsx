@@ -158,6 +158,12 @@ const PluginsIcon = () => (
   </svg>
 );
 
+const LogoutIcon = () => (
+  <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d="M5 3a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h7v-2H5V5h7V3H5Zm11.293 4.293-1.414 1.414L17.172 11H9v2h8.172l-2.293 2.293 1.414 1.414L21 12l-4.707-4.707Z" />
+  </svg>
+);
+
 const SidebarToggleIcon = () => (
   <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
     <path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5Zm6 0H5v14h4V5Zm2 0v14h8V5h-8Z" />
@@ -601,25 +607,6 @@ export function App() {
         </div>
 
         <div className="topnav-actions">
-          {me ? (
-            <>
-              <span className="pill ok">
-                {me.username}
-                {me.canPublish ? ' · publisher' : ''}
-              </span>
-              {info?.oidcLoginEnabled && (
-                <button className="btn secondary" onClick={() => void signOut()}>
-                  Sign out
-                </button>
-              )}
-            </>
-          ) : info?.oidcLoginEnabled ? (
-            <a className="btn" href="/api/v1/auth/login" style={{ textDecoration: 'none' }}>
-              Sign in with SSO
-            </a>
-          ) : (
-            <span className="pill">Read-Only Catalog</span>
-          )}
           <button
             className="btn secondary"
             onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
@@ -627,6 +614,25 @@ export function App() {
           >
             {theme === 'dark' ? '☀ Light' : '☾ Dark'}
           </button>
+          {me ? (
+            <button
+              className="pill ok pill-btn"
+              onClick={() => void signOut()}
+              title="Click to sign out"
+            >
+              <span>
+                {me.username}
+                {me.canPublish ? ' · publisher' : ''}
+              </span>
+              <LogoutIcon />
+            </button>
+          ) : info?.oidcLoginEnabled ? (
+            <a className="btn" href="/api/v1/auth/login" style={{ textDecoration: 'none' }}>
+              Sign in with SSO
+            </a>
+          ) : (
+            <span className="pill">Read-Only</span>
+          )}
         </div>
       </header>
 
