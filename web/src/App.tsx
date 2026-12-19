@@ -1222,7 +1222,7 @@ export function App() {
                 <article className="card clickable" onClick={() => setNav('catalog')}>
                   <div className="card-head">
                     <h3 className="card-title">Browse Skill Catalog</h3>
-                    <span className="pill accent">{catalog.length} skills</span>
+                    <span className="pill skill">{catalog.length} skills</span>
                   </div>
                   <div className="card-body">
                     <p className="desc">
@@ -1235,7 +1235,7 @@ export function App() {
                 <article className="card clickable" onClick={() => setNav('mcp')}>
                   <div className="card-head">
                     <h3 className="card-title">Explore MCP Catalog</h3>
-                    <span className="pill ok">{mcpCatalog.length} servers</span>
+                    <span className="pill mcp">{mcpCatalog.length} servers</span>
                   </div>
                   <div className="card-body">
                     <p className="desc">
@@ -1356,7 +1356,7 @@ export function App() {
                     onChange={(e) => setPluginQuery(e.target.value)}
                   />
                 </div>
-                <span className="pill">{plugins.length} bundles</span>
+                <span className="pill bundle">{plugins.length} bundles</span>
                 {me?.canPublish && (
                   <button
                     className="btn"
@@ -1421,15 +1421,15 @@ export function App() {
                             </div>
                           </div>
                           {p.signatureDigest ? (
-                            <span className="pill ok">✓ Signed</span>
+                            <span className="pill bundle">✓ Signed</span>
                           ) : (
-                            <span className="pill accent">plugin.v1</span>
+                            <span className="pill bundle">plugin.v1</span>
                           )}
                         </div>
                         <div className="card-body">
                           <p className="desc">{p.description}</p>
                           <div className="chips">
-                            <span className="chip">
+                            <span className="chip skill">
                               {p.skills.length} skill{p.skills.length === 1 ? '' : 's'}
                             </span>
                             {p.mcpServers.length > 0 && (
@@ -1549,7 +1549,7 @@ export function App() {
                         <p className="desc">{m.description}</p>
                         <div className="chips">
                           {m.linkedSkills.length > 0 && (
-                            <span className="chip mcp">
+                            <span className="chip skill">
                               {m.linkedSkills.length} linked skill{m.linkedSkills.length === 1 ? '' : 's'}
                             </span>
                           )}
@@ -2096,7 +2096,7 @@ export function App() {
                 </div>
                 <div className="chips" style={{ marginTop: 6 }}>
                   {selectedPlugin.skills.map((sk) => (
-                    <span className="chip mono" key={sk}>
+                    <span className="chip skill mono" key={sk}>
                       {sk}
                     </span>
                   ))}
@@ -2197,7 +2197,7 @@ export function App() {
                     <span style={{ fontSize: 12, color: 'var(--ag-ink-3)' }}>None linked</span>
                   ) : (
                     selectedAgent.skills.map((s) => (
-                      <span className="chip mono" key={s}>
+                      <span className="chip skill mono" key={s}>
                         {s}
                       </span>
                     ))
@@ -2947,7 +2947,7 @@ export function App() {
                     {selectedMcp.linkedSkills.map((sk) => (
                       <button
                         key={sk}
-                        className="chip mcp mono"
+                        className="chip skill mono"
                         style={{ cursor: 'pointer' }}
                         onClick={() => {
                           setMcpFilter(selectedMcp.name);

@@ -98,13 +98,13 @@ export function AgentsView(props: {
                     </div>
                   </div>
                 </div>
-                <span className="pill ok">A2A</span>
+                <span className="pill agent">A2A</span>
               </div>
               <div className="card-body">
                 <p className="desc">{a.description || 'Registered A2A AgentCard endpoint.'}</p>
                 <div className="chips">
                   {a.skills.length > 0 && (
-                    <span className="chip">
+                    <span className="chip skill">
                       {a.skills.length} skill{a.skills.length === 1 ? '' : 's'}
                     </span>
                   )}
@@ -140,15 +140,15 @@ const KIND_STYLE: Record<
   { badge: string; title: string; color: string; bg: string }
 > = {
   mcp: { badge: 'MCP', title: 'MCP Servers', color: '#f6ad55', bg: 'rgba(246, 173, 85, 0.14)' },
-  skill: { badge: 'SKILL', title: 'Published Skills', color: '#73c8fd', bg: 'rgba(115, 200, 253, 0.14)' },
-  plugin: { badge: 'PLUGIN', title: 'Plugin Bundles', color: '#b794f4', bg: 'rgba(183, 148, 244, 0.14)' },
-  agent: { badge: 'AGENT', title: 'A2A Agents', color: '#54e7de', bg: 'rgba(84, 231, 222, 0.14)' },
+  skill: { badge: 'SKILL', title: 'Published Skills', color: '#5cc8ff', bg: 'rgba(92, 200, 255, 0.14)' },
+  plugin: { badge: 'BUNDLE', title: 'Plugin Bundles', color: '#f472b6', bg: 'rgba(244, 114, 182, 0.14)' },
+  agent: { badge: 'AGENT', title: 'A2A Agents', color: '#4ade80', bg: 'rgba(74, 222, 128, 0.14)' },
 };
 
 function relationColor(rel: 'uses_skill' | 'bundles_skill' | 'requires_mcp'): string {
-  if (rel === 'uses_skill') return '#54e7de';
-  if (rel === 'bundles_skill') return '#b794f4';
-  return '#73c8fd';
+  if (rel === 'uses_skill') return '#4ade80';
+  if (rel === 'bundles_skill') return '#f472b6';
+  return '#f6ad55';
 }
 
 interface DisplayNode {
@@ -563,7 +563,7 @@ export function DependencyGraphView(props: { graph: DependencyGraphData | null; 
       >
         <svg width="100%" height="100%" style={{ display: 'block' }}>
           <defs>
-            {(['#54e7de', '#b794f4', '#73c8fd'] as const).map((col) => (
+            {(['#4ade80', '#f472b6', '#f6ad55'] as const).map((col) => (
               <marker
                 key={col}
                 id={`arrow-${col.slice(1)}`}
@@ -710,8 +710,8 @@ export function DependencyGraphView(props: { graph: DependencyGraphData | null; 
             pointerEvents: 'none',
           }}
         >
-          Flow (Right → Left): <span style={{ color: '#54e7de' }}>Agent</span> →{' '}
-          <span style={{ color: '#b794f4' }}>Plugin</span> → <span style={{ color: '#73c8fd' }}>Skill</span> →{' '}
+          Flow (Right → Left): <span style={{ color: '#4ade80' }}>Agent</span> →{' '}
+          <span style={{ color: '#f472b6' }}>Bundle</span> → <span style={{ color: '#5cc8ff' }}>Skill</span> →{' '}
           <span style={{ color: '#f6ad55' }}>MCP</span> · Click dashed groups to expand · Drag to pan
         </div>
       </div>
@@ -751,12 +751,16 @@ export function DependencyGraphView(props: { graph: DependencyGraphData | null; 
                 {selectedOutgoing.length === 0 ? (
                   <span style={{ fontSize: 12, color: 'var(--ag-ink-3)' }}>Leaf node</span>
                 ) : (
-                  selectedOutgoing.map((e, i) => (
-                    <span className="chip mono" key={i}>
-                      → {nodeById.get(e.to)?.label || e.to}
-                      {e.weight > 1 ? ` (×${e.weight})` : ''}
-                    </span>
-                  ))
+                  selectedOutgoing.map((e, i) => {
+                    const target = nodeById.get(e.to);
+                    const cls = target?.kind === 'plugin' ? 'bundle' : target?.kind || 'skill';
+                    return (
+                      <span className={`chip ${cls} mono`} key={i}>
+                        → {target?.label || e.to}
+                        {e.weight > 1 ? ` (×${e.weight})` : ''}
+                      </span>
+                    );
+                  })
                 )}
               </div>
             </div>
@@ -768,12 +772,16 @@ export function DependencyGraphView(props: { graph: DependencyGraphData | null; 
                 {selectedIncoming.length === 0 ? (
                   <span style={{ fontSize: 12, color: 'var(--ag-ink-3)' }}>Top-level node</span>
                 ) : (
-                  selectedIncoming.map((e, i) => (
-                    <span className="chip mcp mono" key={i}>
-                      ← {nodeById.get(e.from)?.label || e.from}
-                      {e.weight > 1 ? ` (×${e.weight})` : ''}
-                    </span>
-                  ))
+                  selectedIncoming.map((e, i) => {
+                    const src = nodeById.get(e.from);
+                    const cls = src?.kind === 'plugin' ? 'bundle' : src?.kind || 'agent';
+                    return (
+                      <span className={`chip ${cls} mono`} key={i}>
+                        ← {src?.label || e.from}
+                        {e.weight > 1 ? ` (×${e.weight})` : ''}
+                      </span>
+                    );
+                  })
                 )}
               </div>
             </div>

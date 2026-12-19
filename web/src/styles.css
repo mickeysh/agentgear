@@ -171,6 +171,55 @@ code, pre, .mono { font-family: var(--ag-font-mono); }
   border-color: rgba(84, 231, 222, 0.35);
 }
 
+/* Unified Entity Color System (matches Dependency Graph) */
+.pill.mcp, .chip.mcp {
+  background: rgba(246, 173, 85, 0.14);
+  color: #f6ad55;
+  border-color: rgba(246, 173, 85, 0.38);
+}
+
+.pill.skill, .chip.skill {
+  background: rgba(92, 200, 255, 0.14);
+  color: #5cc8ff;
+  border-color: rgba(92, 200, 255, 0.38);
+}
+
+.pill.bundle, .chip.bundle {
+  background: rgba(244, 114, 182, 0.14);
+  color: #f472b6;
+  border-color: rgba(244, 114, 182, 0.38);
+}
+
+.pill.agent, .chip.agent {
+  background: rgba(74, 222, 128, 0.14);
+  color: #4ade80;
+  border-color: rgba(74, 222, 128, 0.38);
+}
+
+:root[data-theme='light'] .pill.mcp, :root[data-theme='light'] .chip.mcp {
+  background: #ffedd5;
+  color: #c2410c;
+  border-color: #fdba74;
+}
+
+:root[data-theme='light'] .pill.skill, :root[data-theme='light'] .chip.skill {
+  background: #e0f2fe;
+  color: #0369a1;
+  border-color: #7dd3fc;
+}
+
+:root[data-theme='light'] .pill.bundle, :root[data-theme='light'] .chip.bundle {
+  background: #fce7f3;
+  color: #be185d;
+  border-color: #f9a8d4;
+}
+
+:root[data-theme='light'] .pill.agent, :root[data-theme='light'] .chip.agent {
+  background: #dcfce7;
+  color: #15803d;
+  border-color: #86efac;
+}
+
 .topnav-search {
   flex: 1;
   max-width: 440px;
@@ -555,11 +604,7 @@ code, pre, .mono { font-family: var(--ag-font-mono); }
   border: 1px solid var(--ag-line);
 }
 
-.chip.mcp {
-  background: var(--ag-ok-soft);
-  color: var(--ag-ok);
-  border-color: rgba(84, 231, 222, 0.35);
-}
+/* Entity chip colors are defined above with .pill.{mcp,skill,bundle,agent} */
 
 /* Inspector Drawer (opaque fixed overlay on top of screen, never pushes content) */
 .drawer-backdrop {
