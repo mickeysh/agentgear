@@ -20,7 +20,7 @@ const oci = new OciRegistryClient({
 });
 const store = new ContentAddressedSkillStore(cfg.storeDir);
 const hub = new AgentGearHubService(cfg, storage, oci, store);
-const auth = new AuthResolver(cfg);
+const auth = new AuthResolver(cfg, storage);
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const webDistDir = resolve(__dirname, '../../../web/dist');

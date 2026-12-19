@@ -5,13 +5,18 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type {
+  AuditLogEntry,
+  CallerRole,
   CatalogEntry,
   DraftSkillRecord,
   McpServerOverride,
+  PromotionRequestRecord,
   PublishedPluginBundle,
   PublishedSkillRelease,
   StorageProvider,
   StoredFileEntry,
+  StoredServiceToken,
+  UsageAnalyticsSummary,
 } from './types.js';
 
 export class SqliteStorageProvider implements StorageProvider {
@@ -102,6 +107,60 @@ export class SqliteStorageProvider implements StorageProvider {
       );
 
       CREATE INDEX IF NOT EXISTS idx_plugins_digest ON plugins(digest);
+
+      CREATE TABLE IF NOT EXISTS hub_settings (
+        key TEXT PRIMARY KEY,
+        value_json TEXT NOT NULL,
+        updated_by TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS service_tokens (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE,
+        role TEXT NOT NULL DEFAULT 'operator',
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        last_used_at TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS audit_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        actor TEXT NOT NULL,
+        actor_role TEXT NOT NULL,
+        action TEXT NOT NULL,
+        target_type TEXT NOT NULL,
+        target_id TEXT NOT NULL,
+        details_json TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS usage_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_type TEXT NOT NULL,
+        skill_name TEXT,
+        client TEXT,
+        actor TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_usage_skill ON usage_events(skill_name);
+      CREATE INDEX IF NOT EXISTS idx_usage_created ON usage_events(created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS promotion_requests (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner TEXT NOT NULL,
+        skill_name TEXT NOT NULL,
+        requested_version TEXT,
+        note TEXT,
+        status TEXT NOT NULL DEFAULT 'pending',
+        reviewer TEXT,
+        review_note TEXT,
+        created_at TEXT NOT NULL,
+        reviewed_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_promo_status ON promotion_requests(status, created_at DESC);
     `);
 
     // Idempotent column additions for APS §13 signatures on existing databases
@@ -488,6 +547,281 @@ export class SqliteStorageProvider implements StorageProvider {
   deleteMcpOverride(name: string): boolean {
     const res = this.db.prepare('DELETE FROM mcp_overrides WHERE name = ?').run(name);
     return Number(res.changes) > 0;
+  }
+
+  // ---- Runtime Hub Settings ----
+
+  getSetting<T>(key: string): T | null {
+    const row = this.db.prepare('SELECT value_json FROM hub_settings WHERE key = ?').get(key) as
+      | { value_json?: string }
+      | undefined;
+    if (!row?.value_json) return null;
+    try {
+      return JSON.parse(row.value_json) as T;
+    } catch {
+      return null;
+    }
+  }
+
+  setSetting(key: string, value: unknown, updatedBy: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO hub_settings (key, value_json, updated_by, updated_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET
+           value_json = excluded.value_json,
+           updated_by = excluded.updated_by,
+           updated_at = excluded.updated_at`
+      )
+      .run(key, JSON.stringify(value), updatedBy, new Date().toISOString());
+  }
+
+  // ---- Service Tokens ----
+
+  private rowToServiceToken(r: Record<string, unknown>): StoredServiceToken {
+    const role = r.role === 'admin' || r.role === 'operator' || r.role === 'viewer' ? (r.role as CallerRole) : 'operator';
+    return {
+      id: String(r.id),
+      name: String(r.name),
+      role,
+      createdBy: String(r.created_by),
+      createdAt: String(r.created_at),
+      ...(r.last_used_at ? { lastUsedAt: String(r.last_used_at) } : {}),
+    };
+  }
+
+  listServiceTokens(): StoredServiceToken[] {
+    const rows = this.db.prepare('SELECT * FROM service_tokens ORDER BY created_at DESC').all() as Record<string, unknown>[];
+    return rows.map((r) => this.rowToServiceToken(r));
+  }
+
+  createServiceToken(input: {
+    id: string;
+    name: string;
+    tokenHash: string;
+    role: CallerRole;
+    createdBy: string;
+  }): StoredServiceToken {
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO service_tokens (id, name, token_hash, role, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .run(input.id, input.name, input.tokenHash, input.role, input.createdBy, now);
+    return {
+      id: input.id,
+      name: input.name,
+      role: input.role,
+      createdBy: input.createdBy,
+      createdAt: now,
+    };
+  }
+
+  findServiceTokenByHash(tokenHash: string): StoredServiceToken | null {
+    const row = this.db.prepare('SELECT * FROM service_tokens WHERE token_hash = ?').get(tokenHash) as
+      | Record<string, unknown>
+      | undefined;
+    return row ? this.rowToServiceToken(row) : null;
+  }
+
+  touchServiceToken(id: string): void {
+    this.db.prepare('UPDATE service_tokens SET last_used_at = ? WHERE id = ?').run(new Date().toISOString(), id);
+  }
+
+  deleteServiceToken(id: string): boolean {
+    const res = this.db.prepare('DELETE FROM service_tokens WHERE id = ?').run(id);
+    return Number(res.changes) > 0;
+  }
+
+  // ---- Audit Logs ----
+
+  recordAudit(entry: Omit<AuditLogEntry, 'id' | 'createdAt'>): void {
+    this.db
+      .prepare(
+        `INSERT INTO audit_logs (actor, actor_role, action, target_type, target_id, details_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        entry.actor,
+        entry.actorRole,
+        entry.action,
+        entry.targetType,
+        entry.targetId,
+        entry.details ? JSON.stringify(entry.details) : null,
+        new Date().toISOString()
+      );
+  }
+
+  listAuditLogs(opts: { limit?: number; action?: string; actor?: string } = {}): AuditLogEntry[] {
+    const limit = Math.min(200, Math.max(1, opts.limit ?? 100));
+    const where: string[] = [];
+    const params: (string | number)[] = [];
+    if (opts.action) {
+      where.push('action = ?');
+      params.push(opts.action);
+    }
+    if (opts.actor) {
+      where.push('actor = ?');
+      params.push(opts.actor.toLowerCase());
+    }
+    const sql = `SELECT * FROM audit_logs ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY id DESC LIMIT ?`;
+    params.push(limit);
+    const rows = this.db.prepare(sql).all(...params) as Record<string, unknown>[];
+    return rows.map((r) => ({
+      id: Number(r.id),
+      actor: String(r.actor),
+      actorRole: String(r.actor_role),
+      action: String(r.action),
+      targetType: String(r.target_type),
+      targetId: String(r.target_id),
+      ...(r.details_json ? { details: JSON.parse(String(r.details_json)) as Record<string, unknown> } : {}),
+      createdAt: String(r.created_at),
+    }));
+  }
+
+  // ---- Usage Analytics ----
+
+  recordUsage(input: { eventType: string; skillName?: string; client?: string; actor?: string }): void {
+    this.db
+      .prepare(
+        `INSERT INTO usage_events (event_type, skill_name, client, actor, created_at)
+         VALUES (?, ?, ?, ?, ?)`
+      )
+      .run(
+        input.eventType,
+        input.skillName ?? null,
+        input.client ?? null,
+        input.actor ?? null,
+        new Date().toISOString()
+      );
+  }
+
+  getUsageAnalytics(): UsageAnalyticsSummary {
+    const totalRow = this.db.prepare('SELECT COUNT(*) AS c FROM usage_events').get() as { c?: number };
+    const sevenDaysAgo = new Date(Date.now() - 7 * 86400_000).toISOString();
+    const recentRow = this.db.prepare('SELECT COUNT(*) AS c FROM usage_events WHERE created_at >= ?').get(sevenDaysAgo) as {
+      c?: number;
+    };
+
+    const typeRows = this.db
+      .prepare('SELECT event_type, COUNT(*) AS c FROM usage_events GROUP BY event_type')
+      .all() as Array<{ event_type: string; c: number }>;
+    const byEventType: Record<string, number> = {};
+    for (const r of typeRows) byEventType[r.event_type] = Number(r.c);
+
+    const clientRows = this.db
+      .prepare("SELECT COALESCE(client, 'unknown') AS cl, COUNT(*) AS c FROM usage_events GROUP BY cl")
+      .all() as Array<{ cl: string; c: number }>;
+    const byClient: Record<string, number> = {};
+    for (const r of clientRows) byClient[r.cl] = Number(r.c);
+
+    const skillRows = this.db
+      .prepare(
+        `SELECT skill_name, COUNT(*) AS c, MAX(created_at) AS last_used
+         FROM usage_events
+         WHERE skill_name IS NOT NULL AND skill_name != ''
+         GROUP BY skill_name
+         ORDER BY c DESC, last_used DESC`
+      )
+      .all() as Array<{ skill_name: string; c: number; last_used: string }>;
+
+    const skillCounts: Record<string, number> = {};
+    const topSkills: Array<{ skillName: string; count: number; lastUsedAt: string }> = [];
+    for (const r of skillRows) {
+      skillCounts[r.skill_name] = Number(r.c);
+      if (topSkills.length < 15) {
+        topSkills.push({ skillName: r.skill_name, count: Number(r.c), lastUsedAt: r.last_used });
+      }
+    }
+
+    return {
+      totalEvents: Number(totalRow?.c || 0),
+      last7DaysEvents: Number(recentRow?.c || 0),
+      byEventType,
+      byClient,
+      topSkills,
+      skillCounts,
+    };
+  }
+
+  // ---- Promotion / Approval Workflow ----
+
+  private rowToPromotion(r: Record<string, unknown>): PromotionRequestRecord {
+    const status =
+      r.status === 'approved' || r.status === 'rejected' ? r.status : 'pending';
+    return {
+      id: Number(r.id),
+      owner: String(r.owner),
+      skillName: String(r.skill_name),
+      ...(r.requested_version ? { requestedVersion: String(r.requested_version) } : {}),
+      ...(r.note ? { note: String(r.note) } : {}),
+      status,
+      ...(r.reviewer ? { reviewer: String(r.reviewer) } : {}),
+      ...(r.review_note ? { reviewNote: String(r.review_note) } : {}),
+      createdAt: String(r.created_at),
+      ...(r.reviewed_at ? { reviewedAt: String(r.reviewed_at) } : {}),
+    };
+  }
+
+  createPromotionRequest(input: {
+    owner: string;
+    skillName: string;
+    requestedVersion?: string;
+    note?: string;
+  }): PromotionRequestRecord {
+    const now = new Date().toISOString();
+    const res = this.db
+      .prepare(
+        `INSERT INTO promotion_requests (owner, skill_name, requested_version, note, status, created_at)
+         VALUES (?, ?, ?, ?, 'pending', ?)`
+      )
+      .run(
+        input.owner.toLowerCase(),
+        input.skillName.toLowerCase(),
+        input.requestedVersion ?? null,
+        input.note ?? null,
+        now
+      );
+    return this.getPromotionRequest(Number(res.lastInsertRowid))!;
+  }
+
+  listPromotionRequests(opts: { status?: 'pending' | 'approved' | 'rejected'; owner?: string } = {}): PromotionRequestRecord[] {
+    const where: string[] = [];
+    const params: string[] = [];
+    if (opts.status) {
+      where.push('status = ?');
+      params.push(opts.status);
+    }
+    if (opts.owner) {
+      where.push('owner = ?');
+      params.push(opts.owner.toLowerCase());
+    }
+    const sql = `SELECT * FROM promotion_requests ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY id DESC LIMIT 100`;
+    const rows = this.db.prepare(sql).all(...params) as Record<string, unknown>[];
+    return rows.map((r) => this.rowToPromotion(r));
+  }
+
+  getPromotionRequest(id: number): PromotionRequestRecord | null {
+    const row = this.db.prepare('SELECT * FROM promotion_requests WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined;
+    return row ? this.rowToPromotion(row) : null;
+  }
+
+  updatePromotionRequest(
+    id: number,
+    update: { status: 'approved' | 'rejected'; reviewer: string; reviewNote?: string }
+  ): PromotionRequestRecord | null {
+    const now = new Date().toISOString();
+    const res = this.db
+      .prepare(
+        `UPDATE promotion_requests SET status = ?, reviewer = ?, review_note = ?, reviewed_at = ?
+         WHERE id = ?`
+      )
+      .run(update.status, update.reviewer.toLowerCase(), update.reviewNote ?? null, now, id);
+    if (Number(res.changes) === 0) return null;
+    return this.getPromotionRequest(id);
   }
 
   close(): void {

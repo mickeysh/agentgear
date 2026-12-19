@@ -121,6 +121,14 @@ export function createRequestHandler(deps: {
           sendJson(res, 404, { error: 'Archive not found' });
           return;
         }
+        const releaseForArchive = hub.storage.getReleaseByDigest(digest) || hub.storage.getPluginByDigest(digest);
+        if (releaseForArchive) {
+          hub.recordUsage({
+            eventType: 'archive_download',
+            skillName: releaseForArchive.name,
+            client: 'claude-marketplace',
+          });
+        }
         res.writeHead(200, {
           'Content-Type': 'application/zip',
           'Content-Length': String(cached.zip.length),
@@ -144,7 +152,8 @@ export function createRequestHandler(deps: {
         return;
       }
 
-      // Public read-only catalog & info endpoints (when PUBLIC_CATALOG=true, default)
+      // Public read-only catalog & info endpoints (when runtime publicCatalog=true, default)
+      const runtimeSettings = hub.getRuntimeSettings();
       if (method === 'GET' && path === '/api/v1/info') {
         sendJson(res, 200, {
           service: 'agentgear',
@@ -155,9 +164,9 @@ export function createRequestHandler(deps: {
           authMode: hub.cfg.authMode,
           oidcIssuer: hub.cfg.oidcIssuer || null,
           oidcLoginEnabled: Boolean(hub.cfg.oidcIssuer && hub.cfg.oidcClientId),
-          marketplaceName: hub.cfg.marketplaceName,
+          marketplaceName: runtimeSettings.marketplaceName,
           mcpRegistryUrl: hub.cfg.mcpRegistryUrl || null,
-          publicCatalog: hub.cfg.publicCatalog,
+          publicCatalog: runtimeSettings.publicCatalog,
           signingKeyId: hub.signingKeyId,
         });
         return;
@@ -168,17 +177,21 @@ export function createRequestHandler(deps: {
         return;
       }
 
-      if (hub.cfg.publicCatalog && method === 'GET' && path === '/api/v1/mcp-catalog') {
+      if (runtimeSettings.publicCatalog && method === 'GET' && path === '/api/v1/mcp-catalog') {
         const result = await listMcpCatalog({ registryUrl: hub.cfg.mcpRegistryUrl, storage: hub.storage });
         sendJson(res, 200, result);
         return;
       }
 
-      if (hub.cfg.publicCatalog && method === 'GET') {
+      if (runtimeSettings.publicCatalog && method === 'GET') {
         if (path === '/api/v1/catalog') {
           const query = url.searchParams.get('q') || undefined;
           const tag = url.searchParams.get('tag') || undefined;
           sendJson(res, 200, { skills: hub.listCatalog({ query, tag }) });
+          return;
+        }
+        if (path === '/api/v1/analytics') {
+          sendJson(res, 200, hub.getUsageAnalytics());
           return;
         }
         if (path === '/api/v1/plugins') {
@@ -212,6 +225,9 @@ export function createRequestHandler(deps: {
           if (!loaded) {
             sendJson(res, 404, { error: 'Skill or file not found' });
             return;
+          }
+          if (decodeURIComponent(fileMatch[2]) === 'SKILL.md') {
+            hub.recordUsage({ eventType: 'skill_read', skillName: fileMatch[1], client: 'web-or-api' });
           }
           sendJson(res, 200, {
             release: loaded.release,
@@ -275,15 +291,31 @@ export function createRequestHandler(deps: {
               updatedBy: caller.username,
               updatedAt: new Date().toISOString(),
             });
+            hub.storage.recordAudit({
+              actor: caller.username,
+              actorRole: caller.role,
+              action: 'mcp.override_saved',
+              targetType: 'mcp_server',
+              targetId: serverName,
+            });
             sendJson(res, 200, { override: saved });
             return;
           }
           if (method === 'DELETE') {
             if (!caller.canPublish) {
-              sendJson(res, 403, { error: 'Resetting MCP catalog metadata requires publisher role' });
+              sendJson(res, 403, { error: 'Resetting MCP catalog metadata requires operator or admin role' });
               return;
             }
             const deleted = hub.storage.deleteMcpOverride(serverName);
+            if (deleted) {
+              hub.storage.recordAudit({
+                actor: caller.username,
+                actorRole: caller.role,
+                action: 'mcp.override_reset',
+                targetType: 'mcp_server',
+                targetId: serverName,
+              });
+            }
             sendJson(res, deleted ? 200 : 404, deleted ? { deleted: true } : { error: 'Override not found' });
             return;
           }
@@ -376,6 +408,9 @@ export function createRequestHandler(deps: {
             sendJson(res, 404, { error: 'Skill or file not found' });
             return;
           }
+          if (decodeURIComponent(fileMatch[2]) === 'SKILL.md') {
+            hub.recordUsage({ eventType: 'skill_read', skillName: fileMatch[1], client: 'web-or-api' });
+          }
           sendJson(res, 200, {
             release: loaded.release,
             files: loaded.files,
@@ -459,6 +494,170 @@ export function createRequestHandler(deps: {
             sendJson(res, deleted ? 200 : 404, deleted ? { deleted: true } : { error: 'Draft not found' });
             return;
           }
+        }
+
+        if (method === 'GET' && path === '/api/v1/analytics') {
+          sendJson(res, 200, hub.getUsageAnalytics());
+          return;
+        }
+
+        if (method === 'GET' && path === '/api/v1/audit') {
+          const limit = Number.parseInt(url.searchParams.get('limit') || '100', 10) || 100;
+          const action = url.searchParams.get('action') || undefined;
+          const actor = caller.canPublish ? url.searchParams.get('actor') || undefined : caller.username;
+          sendJson(res, 200, { logs: hub.listAuditLogs({ limit, action, actor }) });
+          return;
+        }
+
+        // Settings & Service Token management (read: operator/admin, write: admin only)
+        if (method === 'GET' && path === '/api/v1/settings') {
+          if (!caller.canPublish) {
+            sendJson(res, 403, { error: 'Viewing hub settings requires operator or admin role' });
+            return;
+          }
+          sendJson(res, 200, {
+            settings: hub.getRuntimeSettings(),
+            signingKey: hub.getSigningKeyInfo(),
+            serviceTokens: caller.isAdmin ? hub.listServiceTokens() : [],
+            envInfo: {
+              ociRegistry: hub.cfg.ociRegistry,
+              ociRepoPrefix: hub.cfg.ociRepoPrefix,
+              mcpRegistryUrl: hub.cfg.mcpRegistryUrl || null,
+              oidcIssuer: hub.cfg.oidcIssuer || null,
+              authMode: hub.cfg.authMode,
+            },
+          });
+          return;
+        }
+
+        if (method === 'PUT' && path === '/api/v1/settings') {
+          if (!caller.isAdmin) {
+            sendJson(res, 403, { error: 'Updating hub settings requires admin role' });
+            return;
+          }
+          const body = await readJsonBody(req);
+          const updated = hub.updateRuntimeSettings(body as Record<string, unknown>, caller.username);
+          sendJson(res, 200, { settings: updated });
+          return;
+        }
+
+        if (method === 'POST' && path === '/api/v1/settings/sign-all') {
+          if (!caller.isAdmin) {
+            sendJson(res, 403, { error: 'Batch signing requires admin role' });
+            return;
+          }
+          const result = await hub.signAllUnsignedSkills(caller.username);
+          hub.storage.recordAudit({
+            actor: caller.username,
+            actorRole: caller.role,
+            action: 'skill.batch_signed',
+            targetType: 'catalog',
+            targetId: 'all',
+            details: result,
+          });
+          sendJson(res, 200, result);
+          return;
+        }
+
+        if (method === 'POST' && path === '/api/v1/settings/tokens') {
+          if (!caller.isAdmin) {
+            sendJson(res, 403, { error: 'Creating service tokens requires admin role' });
+            return;
+          }
+          const body = await readJsonBody(req);
+          const name = typeof body.name === 'string' ? body.name.trim() : '';
+          const role = body.role === 'admin' || body.role === 'operator' || body.role === 'viewer' ? body.role : 'operator';
+          if (!name) {
+            sendJson(res, 400, { error: 'Token name is required' });
+            return;
+          }
+          const created = hub.createServiceToken({ name, role, createdBy: caller.username });
+          sendJson(res, 201, created);
+          return;
+        }
+
+        const tokenDelMatch = path.match(/^\/api\/v1\/settings\/tokens\/([a-zA-Z0-9_-]+)$/);
+        if (method === 'DELETE' && tokenDelMatch) {
+          if (!caller.isAdmin) {
+            sendJson(res, 403, { error: 'Revoking service tokens requires admin role' });
+            return;
+          }
+          const deleted = hub.revokeServiceToken(tokenDelMatch[1], caller.username);
+          sendJson(res, deleted ? 200 : 404, deleted ? { deleted: true } : { error: 'Token not found' });
+          return;
+        }
+
+        // Promotion / Approval Workflow
+        if (method === 'GET' && path === '/api/v1/promotions') {
+          const statusFilter = url.searchParams.get('status') as 'pending' | 'approved' | 'rejected' | null;
+          const items = hub.listPromotionRequests({
+            ...(statusFilter ? { status: statusFilter } : {}),
+            ...(!caller.canPublish ? { owner: caller.username } : {}),
+          });
+          const enriched = items.map((item) => {
+            const draft = item.status === 'pending' ? hub.getDraft(item.owner, item.skillName) : null;
+            return {
+              ...item,
+              draftSkillMd: draft?.files.find((f) => f.path === 'SKILL.md')?.content ?? null,
+              draftTitle: draft?.title ?? item.skillName,
+              draftDescription: draft?.description ?? '',
+            };
+          });
+          sendJson(res, 200, { requests: enriched });
+          return;
+        }
+
+        if (method === 'POST' && path === '/api/v1/promotions') {
+          const body = await readJsonBody(req);
+          const skillName = typeof body.skillName === 'string' ? body.skillName.trim().toLowerCase() : '';
+          if (!skillName) {
+            sendJson(res, 400, { error: 'skillName is required' });
+            return;
+          }
+          const created = hub.requestPromotion({
+            owner: caller.username,
+            skillName,
+            requestedVersion: typeof body.requestedVersion === 'string' ? body.requestedVersion : undefined,
+            note: typeof body.note === 'string' ? body.note : undefined,
+            actorRole: caller.role,
+          });
+          sendJson(res, 201, { request: created });
+          return;
+        }
+
+        const promoApproveMatch = path.match(/^\/api\/v1\/promotions\/(\d+)\/approve$/);
+        if (method === 'POST' && promoApproveMatch) {
+          if (!caller.canPublish) {
+            sendJson(res, 403, { error: 'Approving promotions requires operator or admin role' });
+            return;
+          }
+          const body = await readJsonBody(req).catch(() => ({} as Record<string, unknown>));
+          const result = await hub.approvePromotionRequest({
+            id: Number.parseInt(promoApproveMatch[1], 10),
+            reviewer: caller.username,
+            reviewerRole: caller.role,
+            version: typeof body.version === 'string' ? body.version : undefined,
+            reviewNote: typeof body.reviewNote === 'string' ? body.reviewNote : undefined,
+          });
+          sendJson(res, 200, result);
+          return;
+        }
+
+        const promoRejectMatch = path.match(/^\/api\/v1\/promotions\/(\d+)\/reject$/);
+        if (method === 'POST' && promoRejectMatch) {
+          if (!caller.canPublish) {
+            sendJson(res, 403, { error: 'Rejecting promotions requires operator or admin role' });
+            return;
+          }
+          const body = await readJsonBody(req).catch(() => ({} as Record<string, unknown>));
+          const updated = hub.rejectPromotionRequest({
+            id: Number.parseInt(promoRejectMatch[1], 10),
+            reviewer: caller.username,
+            reviewerRole: caller.role,
+            reviewNote: typeof body.reviewNote === 'string' ? body.reviewNote : undefined,
+          });
+          sendJson(res, 200, { request: updated });
+          return;
         }
 
         // Server-Sent Events for live consumer cache invalidation

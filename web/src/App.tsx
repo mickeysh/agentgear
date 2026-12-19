@@ -1,4 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityView,
+  ApprovalsView,
+  SettingsView,
+  type AuditLogEntry,
+  type CallerRole,
+  type PromotionRequest,
+  type RuntimeSettings,
+  type SettingsPayload,
+  type UsageAnalytics,
+} from './GovernanceViews';
 import { SkillDiff } from './SkillDiff';
 import { SkillMarkdown } from './SkillMarkdown';
 
@@ -158,6 +169,24 @@ const PluginsIcon = () => (
   </svg>
 );
 
+const ApprovalsIcon = () => (
+  <svg className="nav-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d="M9 12.75 6.75 10.5l-1.5 1.5L9 15.75l9.75-9.75-1.5-1.5L9 12.75ZM4 3a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1v-8h-2v7H5V5h10V3H4Z" />
+  </svg>
+);
+
+const ActivityIcon = () => (
+  <svg className="nav-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d="M3 13h3.3l2.2-6.6a1 1 0 0 1 1.9.04L13.1 15l1.6-3.8a1 1 0 0 1 .92-.6H21v2h-4.7l-2.3 5.4a1 1 0 0 1-1.88-.08L9.4 9.3l-1.5 4.4A1 1 0 0 1 6.95 14H3v-1Z" />
+  </svg>
+);
+
+const SettingsIcon = () => (
+  <svg className="nav-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.1 7.1 0 0 0-1.62-.94l-.36-2.54A.5.5 0 0 0 13.9 2h-3.8a.5.5 0 0 0-.49.42l-.36 2.54c-.58.23-1.12.55-1.62.94l-2.39-.96a.5.5 0 0 0-.6.22L2.72 8.48a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32a.5.5 0 0 0 .6.22l2.39-.96c.5.39 1.04.71 1.62.94l.36 2.54a.5.5 0 0 0 .49.42h3.8a.5.5 0 0 0 .49-.42l.36-2.54c.58-.23 1.12-.55 1.62-.94l2.39.96a.5.5 0 0 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58ZM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7Z" />
+  </svg>
+);
+
 const LogoutIcon = () => (
   <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
     <path d="M5 3a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h7v-2H5V5h7V3H5Zm11.293 4.293-1.414 1.414L17.172 11H9v2h8.172l-2.293 2.293 1.414 1.414L21 12l-4.707-4.707Z" />
@@ -171,13 +200,13 @@ const SidebarToggleIcon = () => (
 );
 
 export function App() {
-  const [nav, setNav] = useState<'home' | 'catalog' | 'plugins' | 'mcp' | 'drafts' | 'connect'>('home');
+  const [nav, setNav] = useState<'home' | 'catalog' | 'plugins' | 'mcp' | 'drafts' | 'approvals' | 'activity' | 'settings' | 'connect'>('home');
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => localStorage.getItem('ag_nav_collapsed') === '1');
   const [theme, setTheme] = useState<'dark' | 'light'>(() =>
     localStorage.getItem('ag_theme') === 'light' ? 'light' : 'dark'
   );
   const [info, setInfo] = useState<HubInfo | null>(null);
-  const [me, setMe] = useState<{ username: string; canPublish: boolean } | null>(null);
+  const [me, setMe] = useState<{ username: string; role: CallerRole; isAdmin: boolean; canPublish: boolean } | null>(null);
   const [bearerToken, setBearerToken] = useState<string>(() => localStorage.getItem('ag_token') || '');
 
   // Per-page search & filter states
@@ -199,6 +228,10 @@ export function App() {
   const [pluginVerifyMap, setPluginVerifyMap] = useState<Record<string, SignatureVerifyReport>>({});
   const [mcpCatalog, setMcpCatalog] = useState<McpCatalogServer[]>([]);
   const [drafts, setDrafts] = useState<DraftSkill[]>([]);
+  const [analytics, setAnalytics] = useState<UsageAnalytics | null>(null);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [promotions, setPromotions] = useState<PromotionRequest[]>([]);
+  const [settingsPayload, setSettingsPayload] = useState<SettingsPayload | null>(null);
 
   // Skill Inspector, Diff & APS §13 Verification state
   const [selected, setSelected] = useState<CatalogSkill | null>(null);
@@ -267,13 +300,18 @@ export function App() {
 
   const refresh = async (token = bearerToken) => {
     try {
-      const [infoRes, catRes, plugRes, mcpRes, meRes, draftRes] = await Promise.all([
+      const hdrs = authHeaders(token);
+      const [infoRes, catRes, plugRes, mcpRes, meRes, draftRes, anaRes, auditRes, promoRes, setRes] = await Promise.all([
         fetch('/api/v1/info').then((r) => (r.ok ? r.json() : null)),
         fetch('/api/v1/catalog').then((r) => (r.ok ? r.json() : { skills: [] })),
         fetch('/api/v1/plugins').then((r) => (r.ok ? r.json() : { plugins: [] })),
         fetch('/api/v1/mcp-catalog').then((r) => (r.ok ? r.json() : { servers: [] })),
-        fetch('/api/v1/me', { headers: authHeaders(token) }).then((r) => (r.ok ? r.json() : null)),
-        fetch('/api/v1/drafts', { headers: authHeaders(token) }).then((r) => (r.ok ? r.json() : { drafts: [] })),
+        fetch('/api/v1/me', { headers: hdrs }).then((r) => (r.ok ? r.json() : null)),
+        fetch('/api/v1/drafts', { headers: hdrs }).then((r) => (r.ok ? r.json() : { drafts: [] })),
+        fetch('/api/v1/analytics', { headers: hdrs }).then((r) => (r.ok ? r.json() : null)),
+        fetch('/api/v1/audit?limit=100', { headers: hdrs }).then((r) => (r.ok ? r.json() : { logs: [] })),
+        fetch('/api/v1/promotions', { headers: hdrs }).then((r) => (r.ok ? r.json() : { requests: [] })),
+        fetch('/api/v1/settings', { headers: hdrs }).then((r) => (r.ok ? r.json() : null)),
       ]);
       if (infoRes) setInfo(infoRes);
       setCatalog(catRes.skills || []);
@@ -281,6 +319,10 @@ export function App() {
       setMcpCatalog(mcpRes.servers || []);
       setMe(meRes?.caller || null);
       setDrafts(draftRes.drafts || []);
+      if (anaRes) setAnalytics(anaRes);
+      setAuditLogs(auditRes.logs || []);
+      setPromotions(promoRes.requests || []);
+      if (setRes) setSettingsPayload(setRes);
     } catch (err) {
       setStatus({ kind: 'err', text: `Failed to load catalog: ${(err as Error).message}` });
     }
@@ -580,6 +622,114 @@ export function App() {
     await refresh();
   };
 
+  const requestPromotion = async (name: string) => {
+    setStatus(null);
+    const note = window.prompt(`Optional note for reviewers of "${name}":`, '') ?? '';
+    const res = await fetch('/api/v1/promotions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ skillName: name, note }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setStatus({ kind: 'err', text: data.error || 'Failed to submit promotion request' });
+      return;
+    }
+    setStatus({ kind: 'ok', text: `Submitted promotion request #${data.request.id} for "${name}"` });
+    await refresh();
+  };
+
+  const approvePromotion = async (id: number, version?: string, reviewNote?: string) => {
+    setStatus(null);
+    const res = await fetch(`/api/v1/promotions/${id}/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ version, reviewNote }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setStatus({ kind: 'err', text: data.error || 'Approval failed' });
+      return;
+    }
+    setStatus({ kind: 'ok', text: `Approved #${id} and published ${data.release.name}:${data.release.version}` });
+    await refresh();
+  };
+
+  const rejectPromotion = async (id: number, reviewNote?: string) => {
+    setStatus(null);
+    const res = await fetch(`/api/v1/promotions/${id}/reject`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ reviewNote }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setStatus({ kind: 'err', text: data.error || 'Rejection failed' });
+      return;
+    }
+    setStatus({ kind: 'ok', text: `Rejected promotion request #${id}` });
+    await refresh();
+  };
+
+  const saveRuntimeSettings = async (patch: Partial<RuntimeSettings>) => {
+    setStatus(null);
+    const res = await fetch('/api/v1/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify(patch),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setStatus({ kind: 'err', text: data.error || 'Failed to save settings' });
+      return;
+    }
+    setStatus({ kind: 'ok', text: 'Hub settings saved and applied immediately.' });
+    await refresh();
+  };
+
+  const batchSignAll = async () => {
+    setStatus(null);
+    const res = await fetch('/api/v1/settings/sign-all', { method: 'POST', headers: authHeaders() });
+    const data = await res.json();
+    if (!res.ok) {
+      setStatus({ kind: 'err', text: data.error || 'Batch signing failed' });
+      return;
+    }
+    setStatus({ kind: 'ok', text: `Batch signing complete: signed ${data.signed} (${data.failed} failed)` });
+    await refresh();
+  };
+
+  const createServiceToken = async (name: string, role: CallerRole): Promise<string | null> => {
+    setStatus(null);
+    const res = await fetch('/api/v1/settings/tokens', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ name, role }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setStatus({ kind: 'err', text: data.error || 'Failed to generate token' });
+      return null;
+    }
+    setStatus({ kind: 'ok', text: `Created ${role} service token "${name}"` });
+    await refresh();
+    return data.token as string;
+  };
+
+  const revokeServiceToken = async (id: string) => {
+    setStatus(null);
+    const res = await fetch(`/api/v1/settings/tokens/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: authHeaders(),
+    });
+    if (!res.ok) {
+      setStatus({ kind: 'err', text: 'Failed to revoke service token' });
+      return;
+    }
+    setStatus({ kind: 'ok', text: `Revoked service token ${id}` });
+    await refresh();
+  };
+
   const signOut = async () => {
     await fetch('/api/v1/auth/logout', { method: 'POST' });
     localStorage.removeItem('ag_token');
@@ -621,8 +771,7 @@ export function App() {
               title="Click to sign out"
             >
               <span>
-                {me.username}
-                {me.canPublish ? ' · publisher' : ''}
+                {me.username} · {me.role}
               </span>
               <LogoutIcon />
             </button>
@@ -703,6 +852,24 @@ export function App() {
               </span>
               {!sidebarCollapsed && <span className="nav-count">{drafts.length}</span>}
             </button>
+            <button
+              className={`nav-btn ${nav === 'approvals' ? 'active' : ''}`}
+              title="Promotion Approvals"
+              onClick={() => {
+                setNav('approvals');
+                setSelected(null);
+                setSelectedMcp(null);
+                setShowPluginBuilder(false);
+              }}
+            >
+              <span className="nav-btn-left">
+                <ApprovalsIcon />
+                {!sidebarCollapsed && <span>Approvals</span>}
+              </span>
+              {!sidebarCollapsed && (
+                <span className="nav-count">{promotions.filter((p) => p.status === 'pending').length}</span>
+              )}
+            </button>
           </div>
 
           <div className="nav-divider" />
@@ -728,6 +895,22 @@ export function App() {
           <div className="nav-divider" />
 
           <div className="nav-group">
+            {!sidebarCollapsed && <div className="nav-section-label">Workspace</div>}
+            <button
+              className={`nav-btn ${nav === 'activity' ? 'active' : ''}`}
+              title="Activity & Usage Analytics"
+              onClick={() => {
+                setNav('activity');
+                setSelected(null);
+                setSelectedMcp(null);
+                setShowPluginBuilder(false);
+              }}
+            >
+              <span className="nav-btn-left">
+                <ActivityIcon />
+                {!sidebarCollapsed && <span>Activity &amp; Usage</span>}
+              </span>
+            </button>
             <button
               className={`nav-btn ${nav === 'connect' ? 'active' : ''}`}
               title="Connect Agents & IDEs"
@@ -735,6 +918,7 @@ export function App() {
                 setNav('connect');
                 setSelected(null);
                 setSelectedMcp(null);
+                setShowPluginBuilder(false);
               }}
             >
               <span className="nav-btn-left">
@@ -742,6 +926,23 @@ export function App() {
                 {!sidebarCollapsed && <span>Connect IDEs</span>}
               </span>
             </button>
+            {me?.canPublish && (
+              <button
+                className={`nav-btn ${nav === 'settings' ? 'active' : ''}`}
+                title="Hub Settings & RBAC"
+                onClick={() => {
+                  setNav('settings');
+                  setSelected(null);
+                  setSelectedMcp(null);
+                  setShowPluginBuilder(false);
+                }}
+              >
+                <span className="nav-btn-left">
+                  <SettingsIcon />
+                  {!sidebarCollapsed && <span>Settings</span>}
+                </span>
+              </button>
+            )}
           </div>
         </aside>
 
@@ -895,6 +1096,9 @@ export function App() {
                       <div className="card-body">
                         <p className="desc">{s.description}</p>
                         <div className="chips">
+                          {analytics?.skillCounts[s.name] ? (
+                            <span className="chip">{analytics.skillCounts[s.name]} uses</span>
+                          ) : null}
                           {s.mcpServers.map((m) => (
                             <span className="chip mcp mono" key={m}>
                               mcp:{m.split('/').pop()}
@@ -1200,9 +1404,13 @@ export function App() {
                         >
                           Edit
                         </button>
-                        {me?.canPublish && (
+                        {me?.canPublish ? (
                           <button className="btn" onClick={() => void promoteDraft(d.name)}>
                             Promote to OCI
+                          </button>
+                        ) : (
+                          <button className="btn" onClick={() => void requestPromotion(d.name)}>
+                            Request Promotion
                           </button>
                         )}
                         <button className="btn danger" onClick={() => void deleteDraft(d.name)}>
@@ -1214,6 +1422,32 @@ export function App() {
                 ))}
               </div>
             </div>
+          )}
+
+          {nav === 'approvals' && (
+            <ApprovalsView
+              requests={promotions}
+              canReview={Boolean(me?.canPublish)}
+              onApprove={approvePromotion}
+              onReject={rejectPromotion}
+            />
+          )}
+
+          {nav === 'activity' && (
+            <ActivityView logs={auditLogs} analytics={analytics} onRefresh={() => void refresh()} />
+          )}
+
+          {nav === 'settings' && settingsPayload && (
+            <SettingsView
+              payload={settingsPayload}
+              isAdmin={Boolean(me?.isAdmin)}
+              onSaveSettings={saveRuntimeSettings}
+              onBatchSignAll={batchSignAll}
+              onCreateToken={createServiceToken}
+              onRevokeToken={revokeServiceToken}
+              onCopy={copyText}
+              copiedKey={copiedKey}
+            />
           )}
 
           {nav === 'connect' && (() => {

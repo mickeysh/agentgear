@@ -4,6 +4,7 @@
  * - Immutable published APS OCI artifacts pushed to OCI registry + cached in read-only local store
  * - Live SSE invalidation stream for runtime consumers (e.g. autonomous agents)
  */
+import { createHash, randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -29,12 +30,18 @@ import {
 } from '@agentgear/core';
 import type { AgentGearConfig } from '../config.js';
 import type {
+  AuditLogEntry,
+  CallerRole,
   CatalogEntry,
   DraftSkillRecord,
+  HubRuntimeSettings,
+  PromotionRequestRecord,
   PublishedPluginBundle,
   PublishedSkillRelease,
   StorageProvider,
   StoredFileEntry,
+  StoredServiceToken,
+  UsageAnalyticsSummary,
 } from '../storage/types.js';
 import { syncMarketplaceMirrorDir } from '../marketplace/exporter.js';
 import { buildZipBuffer } from '../marketplace/zip.js';
@@ -160,6 +167,213 @@ export class AgentGearHubService {
     };
   }
 
+  getRuntimeSettings(): HubRuntimeSettings {
+    const saved = this.storage.getSetting<Partial<HubRuntimeSettings>>('runtime') || {};
+    return {
+      adminGroups: saved.adminGroups ?? this.cfg.adminGroups,
+      operatorGroups: saved.operatorGroups ?? this.cfg.operatorGroups,
+      userRoleOverrides: saved.userRoleOverrides ?? {},
+      publicCatalog: saved.publicCatalog ?? this.cfg.publicCatalog,
+      autoSignOnPublish: saved.autoSignOnPublish ?? true,
+      trustedPublicKeysPem: saved.trustedPublicKeysPem ?? this.cfg.trustedPublicKeysPem,
+      marketplaceName: saved.marketplaceName ?? this.cfg.marketplaceName,
+      marketplaceOwner: saved.marketplaceOwner ?? this.cfg.marketplaceOwner,
+      linter: {
+        blockSecrets: saved.linter?.blockSecrets ?? true,
+        blockDangerousScripts: saved.linter?.blockDangerousScripts ?? true,
+        blockPromptInjection: saved.linter?.blockPromptInjection ?? true,
+      },
+    };
+  }
+
+  updateRuntimeSettings(patch: Partial<HubRuntimeSettings>, actor: string): HubRuntimeSettings {
+    const current = this.getRuntimeSettings();
+    const merged: HubRuntimeSettings = {
+      ...current,
+      ...patch,
+      linter: { ...current.linter, ...(patch.linter || {}) },
+    };
+    this.storage.setSetting('runtime', merged, actor);
+    this.storage.recordAudit({
+      actor,
+      actorRole: 'admin',
+      action: 'settings.updated',
+      targetType: 'settings',
+      targetId: 'runtime',
+      details: { keys: Object.keys(patch) },
+    });
+    return merged;
+  }
+
+  getAllTrustedPublicKeys(): string[] {
+    const s = this.getRuntimeSettings();
+    return [this.signingPublicKeyPem, ...s.trustedPublicKeysPem];
+  }
+
+  createServiceToken(opts: { name: string; role: CallerRole; createdBy: string }): { token: string; record: StoredServiceToken } {
+    const id = `tok_${randomBytes(6).toString('hex')}`;
+    const plaintext = `ag_svc_${randomBytes(24).toString('base64url')}`;
+    const tokenHash = createHash('sha256').update(plaintext, 'utf8').digest('hex');
+    const record = this.storage.createServiceToken({
+      id,
+      name: opts.name.trim(),
+      tokenHash,
+      role: opts.role,
+      createdBy: opts.createdBy,
+    });
+    this.storage.recordAudit({
+      actor: opts.createdBy,
+      actorRole: 'admin',
+      action: 'token.created',
+      targetType: 'service_token',
+      targetId: id,
+      details: { name: record.name, role: record.role },
+    });
+    return { token: plaintext, record };
+  }
+
+  revokeServiceToken(id: string, actor: string): boolean {
+    const deleted = this.storage.deleteServiceToken(id);
+    if (deleted) {
+      this.storage.recordAudit({
+        actor,
+        actorRole: 'admin',
+        action: 'token.revoked',
+        targetType: 'service_token',
+        targetId: id,
+      });
+    }
+    return deleted;
+  }
+
+  listServiceTokens(): StoredServiceToken[] {
+    return this.storage.listServiceTokens();
+  }
+
+  listAuditLogs(opts?: { limit?: number; action?: string; actor?: string }): AuditLogEntry[] {
+    return this.storage.listAuditLogs(opts);
+  }
+
+  getUsageAnalytics(): UsageAnalyticsSummary {
+    return this.storage.getUsageAnalytics();
+  }
+
+  recordUsage(input: { eventType: string; skillName?: string; client?: string; actor?: string }): void {
+    try {
+      this.storage.recordUsage(input);
+    } catch {
+      // non-fatal telemetry
+    }
+  }
+
+  // ---- Approval / Promotion Workflow ----
+
+  requestPromotion(opts: { owner: string; skillName: string; requestedVersion?: string; note?: string; actorRole: string }): PromotionRequestRecord {
+    const draft = this.storage.getDraft(opts.owner, opts.skillName);
+    if (!draft) {
+      throw new Error(`Personal draft "${opts.skillName}" not found for "${opts.owner}"`);
+    }
+    const req = this.storage.createPromotionRequest({
+      owner: opts.owner,
+      skillName: draft.name,
+      requestedVersion: opts.requestedVersion?.trim() || undefined,
+      note: opts.note?.trim() || undefined,
+    });
+    this.storage.recordAudit({
+      actor: opts.owner,
+      actorRole: opts.actorRole,
+      action: 'promotion.requested',
+      targetType: 'promotion_request',
+      targetId: `${req.id}:${draft.name}`,
+      details: { requestedVersion: req.requestedVersion, note: req.note },
+    });
+    return req;
+  }
+
+  listPromotionRequests(opts?: { status?: 'pending' | 'approved' | 'rejected'; owner?: string }): PromotionRequestRecord[] {
+    return this.storage.listPromotionRequests(opts);
+  }
+
+  async approvePromotionRequest(opts: {
+    id: number;
+    reviewer: string;
+    reviewerRole: string;
+    version?: string;
+    reviewNote?: string;
+  }): Promise<{ request: PromotionRequestRecord; release: PublishedSkillRelease }> {
+    const existing = this.storage.getPromotionRequest(opts.id);
+    if (!existing) throw new Error(`Promotion request #${opts.id} not found`);
+    if (existing.status !== 'pending') throw new Error(`Promotion request #${opts.id} is already ${existing.status}`);
+
+    const release = await this.promoteDraft({
+      owner: existing.owner,
+      name: existing.skillName,
+      version: opts.version || existing.requestedVersion,
+      publishedBy: opts.reviewer,
+    });
+
+    const updated = this.storage.updatePromotionRequest(opts.id, {
+      status: 'approved',
+      reviewer: opts.reviewer,
+      reviewNote: opts.reviewNote,
+    })!;
+
+    this.storage.recordAudit({
+      actor: opts.reviewer,
+      actorRole: opts.reviewerRole,
+      action: 'promotion.approved',
+      targetType: 'promotion_request',
+      targetId: `${opts.id}:${existing.skillName}`,
+      details: { owner: existing.owner, version: release.version, digest: release.digest },
+    });
+
+    return { request: updated, release };
+  }
+
+  rejectPromotionRequest(opts: {
+    id: number;
+    reviewer: string;
+    reviewerRole: string;
+    reviewNote?: string;
+  }): PromotionRequestRecord {
+    const existing = this.storage.getPromotionRequest(opts.id);
+    if (!existing) throw new Error(`Promotion request #${opts.id} not found`);
+    if (existing.status !== 'pending') throw new Error(`Promotion request #${opts.id} is already ${existing.status}`);
+
+    const updated = this.storage.updatePromotionRequest(opts.id, {
+      status: 'rejected',
+      reviewer: opts.reviewer,
+      reviewNote: opts.reviewNote,
+    })!;
+
+    this.storage.recordAudit({
+      actor: opts.reviewer,
+      actorRole: opts.reviewerRole,
+      action: 'promotion.rejected',
+      targetType: 'promotion_request',
+      targetId: `${opts.id}:${existing.skillName}`,
+      details: { owner: existing.owner, reviewNote: opts.reviewNote },
+    });
+
+    return updated;
+  }
+
+  async signAllUnsignedSkills(signer: string): Promise<{ signed: number; failed: number; total: number }> {
+    const catalog = this.storage.listCatalog();
+    const unsigned = catalog.filter((c) => !c.signatureDigest);
+    let signed = 0;
+    let failed = 0;
+    for (const c of unsigned) {
+      try {
+        await this.signSkillRelease({ name: c.name, version: c.latestVersion, signer });
+        signed++;
+      } catch {
+        failed++;
+      }
+    }
+    return { signed, failed, total: catalog.length };
+  }
+
   listCatalog(opts?: { query?: string; tag?: string }): CatalogEntry[] {
     return this.storage.listCatalog(opts);
   }
@@ -222,6 +436,15 @@ export class AgentGearHubService {
       mcpServers: extractMcpServers(parsed.skill.metadata, opts.mcpServers),
       files: normalizedFiles,
       autoLearned: Boolean(opts.autoLearned),
+    });
+
+    this.storage.recordAudit({
+      actor: opts.owner,
+      actorRole: 'user',
+      action: 'draft.saved',
+      targetType: 'draft',
+      targetId: `${draft.owner}/${draft.name}`,
+      details: { revision: draft.revision },
     });
 
     this.events.emit('hub', {
@@ -335,6 +558,14 @@ export class AgentGearHubService {
     };
 
     this.storage.recordRelease(release);
+    this.storage.recordAudit({
+      actor: input.publishedBy,
+      actorRole: 'operator',
+      action: 'skill.published',
+      targetType: 'skill',
+      targetId: `${release.name}:${release.version}`,
+      details: { digest: release.digest, signed: Boolean(release.signatureDigest) },
+    });
 
     if (this.cfg.marketplaceMirrorDir) {
       syncMarketplaceMirrorDir({
@@ -538,6 +769,14 @@ export class AgentGearHubService {
       signedBy: referrer.signer,
       signedAt: referrer.approvedAt,
     });
+    this.storage.recordAudit({
+      actor: opts.signer,
+      actorRole: 'operator',
+      action: 'skill.signed',
+      targetType: 'skill',
+      targetId: `${release.name}:${release.version}`,
+      details: { signatureDigest: referrerDigest },
+    });
     return {
       name: release.name,
       version: release.version,
@@ -554,7 +793,7 @@ export class AgentGearHubService {
     if (!release) {
       throw new Error(`Published skill "${name}" not found`);
     }
-    const report = await this.oci.verifyArtifactSignatures(release.ociRef, this.trustedPublicKeysPem);
+    const report = await this.oci.verifyArtifactSignatures(release.ociRef, this.getAllTrustedPublicKeys());
     return {
       ...report,
       name: release.name,
@@ -674,6 +913,14 @@ export class AgentGearHubService {
     };
 
     this.storage.recordPlugin(plugin);
+    this.storage.recordAudit({
+      actor: input.publishedBy,
+      actorRole: 'operator',
+      action: 'plugin.published',
+      targetType: 'plugin',
+      targetId: `${plugin.name}:${plugin.version}`,
+      details: { skills: plugin.skills, digest: plugin.digest },
+    });
     this.events.emit('hub', {
       type: 'plugin.published',
       name: plugin.name,
@@ -691,7 +938,7 @@ export class AgentGearHubService {
     if (!plugin) {
       throw new Error(`Published plugin "${name}" not found`);
     }
-    const report = await this.oci.verifyArtifactSignatures(plugin.ociRef, this.trustedPublicKeysPem);
+    const report = await this.oci.verifyArtifactSignatures(plugin.ociRef, this.getAllTrustedPublicKeys());
     return {
       ...report,
       name: plugin.name,

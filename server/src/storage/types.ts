@@ -2,6 +2,66 @@
  * StorageProvider contract for agentgear Hub DB (SQLite-WAL default; Postgres/Mongo drop-in ready).
  */
 
+export type CallerRole = 'admin' | 'operator' | 'viewer';
+
+export interface HubRuntimeSettings {
+  adminGroups: string[];
+  operatorGroups: string[];
+  userRoleOverrides: Record<string, CallerRole>;
+  publicCatalog: boolean;
+  autoSignOnPublish: boolean;
+  trustedPublicKeysPem: string[];
+  marketplaceName: string;
+  marketplaceOwner: string;
+  linter: {
+    blockSecrets: boolean;
+    blockDangerousScripts: boolean;
+    blockPromptInjection: boolean;
+  };
+}
+
+export interface StoredServiceToken {
+  id: string;
+  name: string;
+  role: CallerRole;
+  createdBy: string;
+  createdAt: string;
+  lastUsedAt?: string;
+}
+
+export interface AuditLogEntry {
+  id: number;
+  actor: string;
+  actorRole: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  details?: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface UsageAnalyticsSummary {
+  totalEvents: number;
+  last7DaysEvents: number;
+  byEventType: Record<string, number>;
+  byClient: Record<string, number>;
+  topSkills: Array<{ skillName: string; count: number; lastUsedAt: string }>;
+  skillCounts: Record<string, number>;
+}
+
+export interface PromotionRequestRecord {
+  id: number;
+  owner: string;
+  skillName: string;
+  requestedVersion?: string;
+  note?: string;
+  status: 'pending' | 'approved' | 'rejected';
+  reviewer?: string;
+  reviewNote?: string;
+  createdAt: string;
+  reviewedAt?: string;
+}
+
 export interface StoredFileEntry {
   path: string;
   /** UTF-8 string or base64-encoded binary content. */
@@ -132,6 +192,31 @@ export interface StorageProvider {
   listMcpOverrides(): McpServerOverride[];
   upsertMcpOverride(override: McpServerOverride): McpServerOverride;
   deleteMcpOverride(name: string): boolean;
+
+  // Runtime Hub Settings (Admin-editable overrides persisted in SQLite)
+  getSetting<T>(key: string): T | null;
+  setSetting(key: string, value: unknown, updatedBy: string): void;
+
+  // UI-managed Service Tokens (stored as SHA-256 hash only)
+  listServiceTokens(): StoredServiceToken[];
+  createServiceToken(input: { id: string; name: string; tokenHash: string; role: CallerRole; createdBy: string }): StoredServiceToken;
+  findServiceTokenByHash(tokenHash: string): StoredServiceToken | null;
+  touchServiceToken(id: string): void;
+  deleteServiceToken(id: string): boolean;
+
+  // Audit Log
+  recordAudit(entry: Omit<AuditLogEntry, 'id' | 'createdAt'>): void;
+  listAuditLogs(opts?: { limit?: number; action?: string; actor?: string }): AuditLogEntry[];
+
+  // Usage Analytics
+  recordUsage(input: { eventType: string; skillName?: string; client?: string; actor?: string }): void;
+  getUsageAnalytics(): UsageAnalyticsSummary;
+
+  // Approval / Promotion Workflow
+  createPromotionRequest(input: { owner: string; skillName: string; requestedVersion?: string; note?: string }): PromotionRequestRecord;
+  listPromotionRequests(opts?: { status?: 'pending' | 'approved' | 'rejected'; owner?: string }): PromotionRequestRecord[];
+  getPromotionRequest(id: number): PromotionRequestRecord | null;
+  updatePromotionRequest(id: number, update: { status: 'approved' | 'rejected'; reviewer: string; reviewNote?: string }): PromotionRequestRecord | null;
 
   close(): void;
 }

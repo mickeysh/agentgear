@@ -27,6 +27,8 @@ export interface AgentGearConfig {
   oidcClientId?: string;
   oidcClientSecret?: string;
   sessionSecret: string;
+  adminGroups: string[];
+  operatorGroups: string[];
   publisherGroups: string[];
   /** Comma-separated service bearer tokens allowed to use X-Act-As (e.g. runtime agents, CI). */
   serviceTokens: string[];
@@ -77,7 +79,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AgentGearConfi
     oidcClientId: env.OIDC_CLIENT_ID || undefined,
     oidcClientSecret: env.OIDC_CLIENT_SECRET || undefined,
     sessionSecret: env.SESSION_SECRET || '',
-    publisherGroups: (env.PUBLISHER_GROUPS || 'admin,publishers')
+    adminGroups: (env.ADMIN_GROUPS || 'admin')
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
+    operatorGroups: (env.OPERATOR_GROUPS || env.PUBLISHER_GROUPS || 'admin,operators,publishers')
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
+    publisherGroups: (env.PUBLISHER_GROUPS || env.OPERATOR_GROUPS || 'admin,operators,publishers')
       .split(',')
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean),

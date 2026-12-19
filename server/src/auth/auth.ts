@@ -13,10 +13,13 @@ import {
 } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AgentGearConfig } from '../config.js';
+import type { CallerRole, HubRuntimeSettings, StorageProvider } from '../storage/types.js';
 
 export interface CallerIdentity {
   username: string;
   groups: string[];
+  role: CallerRole;
+  isAdmin: boolean;
   canPublish: boolean;
   authType: 'oidc' | 'service' | 'dev';
 }
@@ -55,7 +58,10 @@ export class AuthResolver {
   private jwksCache: { keys: JwksKey[]; expiresAt: number } | null = null;
   private readonly sessionKey: Buffer;
 
-  constructor(private readonly cfg: AgentGearConfig) {
+  constructor(
+    private readonly cfg: AgentGearConfig,
+    private readonly storage?: StorageProvider
+  ) {
     const seed = cfg.sessionSecret || cfg.serviceTokens[0] || randomBytes(32).toString('hex');
     this.sessionKey = createHash('sha256').update(`agentgear-session:${seed}`).digest();
   }
@@ -101,9 +107,38 @@ export class AuthResolver {
     return false;
   }
 
-  private hasPublisherGroup(groups: readonly string[]): boolean {
+  private findDbServiceToken(token: string) {
+    if (!this.storage) return null;
+    const hash = createHash('sha256').update(token, 'utf8').digest('hex');
+    const found = this.storage.findServiceTokenByHash(hash);
+    if (found) this.storage.touchServiceToken(found.id);
+    return found;
+  }
+
+  resolveRole(username: string, groups: readonly string[]): CallerRole {
+    const saved = this.storage?.getSetting<Partial<HubRuntimeSettings>>('runtime') || {};
+    const userOverrides = saved.userRoleOverrides || {};
+    const uLower = username.toLowerCase();
+    if (userOverrides[uLower]) return userOverrides[uLower];
+
+    const adminGroups = saved.adminGroups ?? this.cfg.adminGroups;
+    const operatorGroups = saved.operatorGroups ?? this.cfg.operatorGroups;
     const lower = new Set(groups.map((g) => g.toLowerCase()));
-    return this.cfg.publisherGroups.some((g) => lower.has(g));
+    if (adminGroups.some((g) => lower.has(g))) return 'admin';
+    if (operatorGroups.some((g) => lower.has(g))) return 'operator';
+    return 'viewer';
+  }
+
+  private buildIdentity(username: string, groups: string[], authType: CallerIdentity['authType'], explicitRole?: CallerRole): CallerIdentity {
+    const role = explicitRole ?? this.resolveRole(username, groups);
+    return {
+      username,
+      groups,
+      role,
+      isAdmin: role === 'admin',
+      canPublish: role === 'admin' || role === 'operator',
+      authType,
+    };
   }
 
   private async getDiscovery(): Promise<OidcDiscoveryDoc> {
@@ -180,12 +215,7 @@ export class AuthResolver {
       ...(Array.isArray(payload.realm_access?.roles) ? payload.realm_access.roles : []),
     ];
 
-    return {
-      username,
-      groups,
-      canPublish: this.hasPublisherGroup(groups),
-      authType: 'oidc',
-    };
+    return this.buildIdentity(username, groups, 'oidc');
   }
 
   /** Begin browser OIDC Authorization Code + PKCE (S256) login redirect. */
@@ -291,7 +321,7 @@ export class AuthResolver {
     const authHeader = req.headers.authorization || '';
     const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
 
-    // 1. Service token + X-Act-As (for runtime agents, CI publishers)
+    // 1. Service token (env SERVICE_TOKENS or UI-created SQLite tokens) + X-Act-As
     if (bearer && this.isServiceToken(bearer)) {
       const actAs = String(req.headers['x-act-as'] || 'service').trim().toLowerCase();
       const rawGroups = String(req.headers['x-act-as-groups'] || 'admin');
@@ -299,12 +329,14 @@ export class AuthResolver {
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean);
-      return {
-        username: actAs || 'service',
-        groups,
-        canPublish: this.hasPublisherGroup(groups),
-        authType: 'service',
-      };
+      return this.buildIdentity(actAs || 'service', groups, 'service');
+    }
+    if (bearer) {
+      const dbTok = this.findDbServiceToken(bearer);
+      if (dbTok) {
+        const actAs = String(req.headers['x-act-as'] || `svc:${dbTok.name}`).trim().toLowerCase();
+        return this.buildIdentity(actAs, [dbTok.role], 'service', dbTok.role);
+      }
     }
 
     // 2. OIDC Bearer JWT or HttpOnly browser session cookie
@@ -325,12 +357,7 @@ export class AuthResolver {
           exp: number;
         }>(cookies[SESSION_COOKIE]);
         if (sess && sess.exp > Math.floor(Date.now() / 1000)) {
-          return {
-            username: sess.username,
-            groups: sess.groups,
-            canPublish: this.hasPublisherGroup(sess.groups),
-            authType: 'oidc',
-          };
+          return this.buildIdentity(sess.username, sess.groups, 'oidc');
         }
       }
       return null;
@@ -340,11 +367,6 @@ export class AuthResolver {
     const devUser = String(req.headers['x-dev-user'] || 'dev-user').trim().toLowerCase();
     const devRole = String(req.headers['x-dev-role'] || 'admin').trim().toLowerCase();
     const groups = devRole.split(',').map((s) => s.trim()).filter(Boolean);
-    return {
-      username: devUser || 'dev-user',
-      groups,
-      canPublish: this.hasPublisherGroup(groups),
-      authType: 'dev',
-    };
+    return this.buildIdentity(devUser || 'dev-user', groups, 'dev');
   }
 }

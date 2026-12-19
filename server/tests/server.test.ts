@@ -136,8 +136,8 @@ test('MCP server + Hub service end-to-end: save_skill -> promote_skill -> search
     const store = new ContentAddressedSkillStore(cfg.storeDir);
     const hub = new AgentGearHubService(cfg, storage, oci, store);
 
-    const regularUser = { username: 'alice', groups: ['users'], canPublish: false, authType: 'dev' as const };
-    const publisher = { username: 'alice', groups: ['publishers'], canPublish: true, authType: 'dev' as const };
+    const regularUser = { username: 'alice', groups: ['users'], role: 'viewer' as const, isAdmin: false, canPublish: false, authType: 'dev' as const };
+    const publisher = { username: 'alice', groups: ['publishers'], role: 'operator' as const, isAdmin: false, canPublish: true, authType: 'dev' as const };
 
     // 1. MCP initialize & tools/list
     const initResp = (await handleMcpJsonRpc({ id: 1, method: 'initialize' }, regularUser, hub)) as {

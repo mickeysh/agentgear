@@ -164,6 +164,7 @@ export async function handleMcpJsonRpc(
       const query = typeof args.query === 'string' ? args.query : undefined;
       const tag = typeof args.tag === 'string' ? args.tag : undefined;
       const includeDrafts = args.includeDrafts !== false;
+      hub.recordUsage({ eventType: 'search_skills', client: 'mcp', actor: caller.username });
 
       const shared = hub.listCatalog({ query, tag }).map((c) => ({
         scope: 'shared',
@@ -231,6 +232,7 @@ export async function handleMcpJsonRpc(
 
       const loaded = await hub.readPublishedSkillFile(name, 'SKILL.md', version);
       if (!loaded) return ok(id, toolText(`Published skill "${name}" not found`, true));
+      hub.recordUsage({ eventType: 'load_skill', skillName: loaded.release.name, client: 'mcp', actor: caller.username });
 
       return ok(
         id,
