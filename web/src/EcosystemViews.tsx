@@ -210,16 +210,44 @@ export function DependencyGraphView(props: { graph: DependencyGraphData | null; 
   }, [props.graph, showLayers]);
 
   const focusId = hoveredId || selectedId;
-  const connectedSet = useMemo(() => {
-    if (!focusId) return null;
-    const set = new Set<string>([focusId]);
-    for (let pass = 0; pass < 3; pass++) {
-      for (const e of activeEdges) {
-        if (set.has(e.from)) set.add(e.to);
-        if (set.has(e.to)) set.add(e.from);
-      }
+  const { connectedNodes, connectedEdges } = useMemo(() => {
+    if (!focusId) return { connectedNodes: null as Set<string> | null, connectedEdges: null as Set<number> | null };
+    const downstream = new Set<string>([focusId]);
+    const upstream = new Set<string>([focusId]);
+    const edgeIdxs = new Set<number>();
+
+    // Strict directed downstream BFS (focusId -> ... -> MCP)
+    let changed = true;
+    while (changed) {
+      changed = false;
+      activeEdges.forEach((e, idx) => {
+        if (downstream.has(e.from)) {
+          edgeIdxs.add(idx);
+          if (!downstream.has(e.to)) {
+            downstream.add(e.to);
+            changed = true;
+          }
+        }
+      });
     }
-    return set;
+
+    // Strict directed upstream BFS (Agent -> ... -> focusId)
+    changed = true;
+    while (changed) {
+      changed = false;
+      activeEdges.forEach((e, idx) => {
+        if (upstream.has(e.to)) {
+          edgeIdxs.add(idx);
+          if (!upstream.has(e.from)) {
+            upstream.add(e.from);
+            changed = true;
+          }
+        }
+      });
+    }
+
+    const nodes = new Set<string>([...downstream, ...upstream]);
+    return { connectedNodes: nodes, connectedEdges: edgeIdxs };
   }, [focusId, activeEdges]);
 
   const searchMatches = useMemo(() => {
@@ -390,8 +418,8 @@ export function DependencyGraphView(props: { graph: DependencyGraphData | null; 
               const d = `M ${x1} ${y1} C ${x1 - dx} ${y1}, ${x2 + dx} ${y2}, ${x2} ${y2}`;
 
               const stroke = relationColor(e.relation);
-              const isHighlighted = connectedSet ? connectedSet.has(e.from) && connectedSet.has(e.to) : true;
-              const opacity = connectedSet ? (isHighlighted ? 0.92 : 0.08) : 0.42;
+              const isHighlighted = connectedEdges ? connectedEdges.has(idx) : true;
+              const opacity = connectedEdges ? (isHighlighted ? 0.94 : 0.06) : 0.42;
 
               return (
                 <path
@@ -399,7 +427,7 @@ export function DependencyGraphView(props: { graph: DependencyGraphData | null; 
                   d={d}
                   fill="none"
                   stroke={stroke}
-                  strokeWidth={isHighlighted && connectedSet ? 2.2 : 1.4}
+                  strokeWidth={isHighlighted && connectedEdges ? 2.2 : 1.4}
                   strokeOpacity={opacity}
                   markerEnd={`url(#arrow-${stroke.slice(1)})`}
                   style={{ transition: 'stroke-opacity 0.14s ease' }}
@@ -414,7 +442,7 @@ export function DependencyGraphView(props: { graph: DependencyGraphData | null; 
               const st = KIND_STYLE[n.kind];
               const isSelected = selectedId === n.id;
               const isHovered = hoveredId === n.id;
-              const inConnected = connectedSet ? connectedSet.has(n.id) : true;
+              const inConnected = connectedNodes ? connectedNodes.has(n.id) : true;
               const inSearch = searchMatches ? searchMatches.has(n.id) : true;
               const opacity = inConnected && inSearch ? 1 : 0.16;
 
