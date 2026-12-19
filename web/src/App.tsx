@@ -239,6 +239,7 @@ export function App() {
 
   const [catalog, setCatalog] = useState<CatalogSkill[]>([]);
   const [plugins, setPlugins] = useState<PluginBundle[]>([]);
+  const [selectedPlugin, setSelectedPlugin] = useState<PluginBundle | null>(null);
   const [pluginQuery, setPluginQuery] = useState('');
   const [showPluginBuilder, setShowPluginBuilder] = useState(false);
   const [pluginName, setPluginName] = useState('');
@@ -1362,6 +1363,14 @@ export function App() {
                     onClick={() => {
                       setSelected(null);
                       setSelectedMcp(null);
+                      setSelectedAgent(null);
+                      setSelectedPlugin(null);
+                      setShowAgentDrawer(false);
+                      setShowAddMcpDrawer(false);
+                      setPluginName('');
+                      setPluginTitle('');
+                      setPluginDesc('');
+                      setPluginSkills([]);
                       setShowPluginBuilder(true);
                     }}
                   >
@@ -1387,63 +1396,56 @@ export function App() {
                         .toLowerCase()
                         .includes(q);
                     })
-                    .map((p) => {
-                      const vRep = pluginVerifyMap[p.name];
-                      return (
-                        <article className="card" key={p.name}>
-                          <div className="card-head">
+                    .map((p) => (
+                      <article
+                        key={p.name}
+                        className={`card clickable ${selectedPlugin?.name === p.name ? 'selected' : ''}`}
+                        onClick={() => {
+                          setSelected(null);
+                          setSelectedMcp(null);
+                          setSelectedAgent(null);
+                          setShowPluginBuilder(false);
+                          setShowAgentDrawer(false);
+                          setShowAddMcpDrawer(false);
+                          setSelectedPlugin(p);
+                        }}
+                      >
+                        <div className="card-head">
+                          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, minWidth: 0 }}>
+                            <div className="mcp-icon-fallback">{p.title.slice(0, 2).toUpperCase()}</div>
                             <div style={{ minWidth: 0 }}>
                               <h3 className="card-title">{p.title}</h3>
                               <div className="card-slug mono">
-                                {p.name} · v{p.version} · {p.skills.length} skills
+                                {p.name} · v{p.version}
                               </div>
-                            </div>
-                            <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                              {p.signatureDigest && <span className="pill ok">✓ Signed</span>}
-                              <span className="pill accent">plugin.v1</span>
                             </div>
                           </div>
-                          <div className="card-body">
-                            <p className="desc">{p.description}</p>
-                            <div className="chips">
-                              {p.skills.map((sk) => (
-                                <span className="chip mono" key={sk}>
-                                  {sk}
-                                </span>
-                              ))}
-                              {p.mcpServers.map((m) => (
-                                <span className="chip mcp mono" key={m}>
-                                  mcp:{m.split('/').pop()}
-                                </span>
-                              ))}
-                            </div>
-                            {vRep && (
-                              <div className={`banner ${vRep.verified ? 'ok' : 'warn'}`} style={{ margin: 0, fontSize: 12 }}>
-                                {vRep.verified
-                                  ? `✓ Cryptographically verified (Ed25519 DSSE · signer: ${vRep.signatures[0]?.signer || 'hub'})`
-                                  : `No valid signature referrer found (${vRep.referrerCount} referrers checked)`}
-                              </div>
+                          {p.signatureDigest ? (
+                            <span className="pill ok">✓ Signed</span>
+                          ) : (
+                            <span className="pill accent">plugin.v1</span>
+                          )}
+                        </div>
+                        <div className="card-body">
+                          <p className="desc">{p.description}</p>
+                          <div className="chips">
+                            <span className="chip">
+                              {p.skills.length} skill{p.skills.length === 1 ? '' : 's'}
+                            </span>
+                            {p.mcpServers.length > 0 && (
+                              <span className="chip mcp">
+                                {p.mcpServers.length} MCP{p.mcpServers.length === 1 ? '' : 's'}
+                              </span>
                             )}
-                            <div style={{ display: 'flex', gap: 8, marginTop: 'auto', flexWrap: 'wrap' }}>
-                              <button
-                                className="btn secondary"
-                                onClick={() =>
-                                  copyText(
-                                    `plug-${p.name}`,
-                                    `claude plugin install ${p.name}@${info?.marketplaceName || 'agentgear'}`
-                                  )
-                                }
-                              >
-                                {copiedKey === `plug-${p.name}` ? 'Copied ✓' : 'Copy Claude Install'}
-                              </button>
-                              <button className="btn secondary" onClick={() => void verifyPluginSignature(p.name)}>
-                                Verify Signature
-                              </button>
-                            </div>
+                            {p.tags.slice(0, 3).map((t) => (
+                              <span className="chip" key={t}>
+                                #{t}
+                              </span>
+                            ))}
                           </div>
-                        </article>
-                      );
-                    })}
+                        </div>
+                      </article>
+                    ))}
                 </div>
               )}
             </div>
@@ -1984,18 +1986,159 @@ export function App() {
           })()}
         </main>
 
-        {(selected || selectedMcp || selectedAgent || showPluginBuilder || showAgentDrawer || showAddMcpDrawer) && (
+        {(selected || selectedMcp || selectedAgent || selectedPlugin || showPluginBuilder || showAgentDrawer || showAddMcpDrawer) && (
           <div
             className="drawer-backdrop"
             onClick={() => {
               setSelected(null);
               setSelectedMcp(null);
               setSelectedAgent(null);
+              setSelectedPlugin(null);
               setShowPluginBuilder(false);
               setShowAgentDrawer(false);
               setShowAddMcpDrawer(false);
             }}
           />
+        )}
+
+        {selectedPlugin && (
+          <aside className="inspector">
+            <div className="inspector-head">
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, minWidth: 0 }}>
+                <div className="mcp-icon-fallback">{selectedPlugin.title.slice(0, 2).toUpperCase()}</div>
+                <div style={{ minWidth: 0 }}>
+                  <h3 className="card-title">{selectedPlugin.title}</h3>
+                  <div className="card-slug mono">
+                    {selectedPlugin.name} · v{selectedPlugin.version} · plugin.v1
+                  </div>
+                </div>
+              </div>
+              <button className="btn secondary" onClick={() => setSelectedPlugin(null)}>
+                ✕
+              </button>
+            </div>
+            <div className="inspector-body">
+              <p style={{ margin: 0, color: 'var(--ag-ink-2)', fontSize: 13 }}>{selectedPlugin.description}</p>
+
+              <div>
+                <div className="nav-section-label" style={{ paddingLeft: 0 }}>
+                  Supply-Chain Signature (APS §13 · OCI 1.1 Referrers)
+                </div>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    flexWrap: 'wrap',
+                    padding: '10px 12px',
+                    background: 'var(--ag-card-head)',
+                    border: '1px solid var(--ag-line)',
+                    borderRadius: 'var(--ag-radius-sm)',
+                  }}
+                >
+                  <div style={{ fontSize: 12.5, color: 'var(--ag-ink-2)' }}>
+                    {selectedPlugin.signatureDigest ? (
+                      <>
+                        <span className="pill ok" style={{ marginRight: 8 }}>✓ Signed</span>
+                        by <strong>{selectedPlugin.signedBy || selectedPlugin.publishedBy}</strong>
+                      </>
+                    ) : (
+                      <span style={{ color: 'var(--ag-ink-3)' }}>Unsigned</span>
+                    )}
+                  </div>
+                  <button
+                    className="btn secondary"
+                    style={{ padding: '4px 10px', fontSize: 12 }}
+                    onClick={() => void verifyPluginSignature(selectedPlugin.name)}
+                  >
+                    Verify OCI Signature
+                  </button>
+                </div>
+                {pluginVerifyMap[selectedPlugin.name] && (
+                  <div
+                    className={`banner ${pluginVerifyMap[selectedPlugin.name].verified ? 'ok' : 'warn'}`}
+                    style={{ marginTop: 8, fontSize: 12 }}
+                  >
+                    {pluginVerifyMap[selectedPlugin.name].verified
+                      ? `✓ Verified Ed25519 DSSE attestation · signer: ${pluginVerifyMap[selectedPlugin.name].signatures[0]?.signer || 'hub'}`
+                      : `No valid signature referrer found (${pluginVerifyMap[selectedPlugin.name].referrerCount} checked)`}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <div className="nav-section-label" style={{ paddingLeft: 0 }}>
+                  OCI Artifact Reference
+                </div>
+                <pre className="code-box">{selectedPlugin.ociRef}</pre>
+                <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+                  <button className="btn secondary" onClick={() => copyText('plug-oci', selectedPlugin.ociRef)}>
+                    {copiedKey === 'plug-oci' ? 'Copied ✓' : 'Copy OCI Ref'}
+                  </button>
+                  <button
+                    className="btn secondary"
+                    onClick={() =>
+                      copyText(
+                        'plug-cli',
+                        `claude plugin install ${selectedPlugin.name}@${info?.marketplaceName || 'agentgear'}`
+                      )
+                    }
+                  >
+                    {copiedKey === 'plug-cli' ? 'Copied ✓' : 'Copy Claude Install'}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <div className="nav-section-label" style={{ paddingLeft: 0 }}>
+                  Bundled Skills ({selectedPlugin.skills.length})
+                </div>
+                <div className="chips" style={{ marginTop: 6 }}>
+                  {selectedPlugin.skills.map((sk) => (
+                    <span className="chip mono" key={sk}>
+                      {sk}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="nav-section-label" style={{ paddingLeft: 0 }}>
+                  Required MCP Servers ({selectedPlugin.mcpServers.length})
+                </div>
+                <div className="chips" style={{ marginTop: 6 }}>
+                  {selectedPlugin.mcpServers.length === 0 ? (
+                    <span style={{ fontSize: 12, color: 'var(--ag-ink-3)' }}>None declared</span>
+                  ) : (
+                    selectedPlugin.mcpServers.map((m) => (
+                      <span className="chip mcp mono" key={m}>
+                        {m}
+                      </span>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              {me?.canPublish && (
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 'auto', paddingTop: 12 }}>
+                  <button
+                    className="btn"
+                    onClick={() => {
+                      setPluginName(selectedPlugin.name);
+                      setPluginTitle(selectedPlugin.title);
+                      setPluginDesc(selectedPlugin.description);
+                      setPluginSkills(selectedPlugin.skills);
+                      setSelectedPlugin(null);
+                      setShowPluginBuilder(true);
+                    }}
+                  >
+                    Edit / Publish New Version
+                  </button>
+                </div>
+              )}
+            </div>
+          </aside>
         )}
 
         {selectedAgent && (

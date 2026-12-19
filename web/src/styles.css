@@ -90,7 +90,7 @@ code, pre, .mono { font-family: var(--ag-font-mono); }
   height: 54px;
   flex-shrink: 0;
   background: var(--ag-topnav);
-  border-bottom: none;
+  border-bottom: 1px solid var(--ag-line);
   display: flex;
   align-items: center;
   justify-content: space-between;
