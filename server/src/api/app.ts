@@ -1,0 +1,412 @@
+/**
+ * Pure Node HTTP router for agentgear:
+ * - GET  /healthz
+ * - GET  /api/v1/me
+ * - GET  /api/v1/catalog
+ * - GET  /api/v1/skills/:name/versions
+ * - GET  /api/v1/skills/:name/files/*
+ * - POST /api/v1/skills/publish
+ * - GET/PUT/DELETE /api/v1/drafts[/:name]
+ * - POST /api/v1/drafts/:name/promote
+ * - GET  /api/v1/events (SSE)
+ * - POST /mcp (Streamable HTTP MCP Server)
+ * - GET  /marketplace/claude/.claude-plugin/marketplace.json
+ * - GET  /marketplace/archives/:digest.tar.gz
+ */
+import { existsSync, readFileSync } from 'node:fs';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { extname, join, resolve } from 'node:path';
+import type { AuthResolver } from '../auth/auth.js';
+import type { AgentGearHubService, HubEvent } from '../hub/service.js';
+import { buildClaudeHttpMarketplace } from '../marketplace/exporter.js';
+import { listMcpCatalog } from '../mcp/catalog.js';
+import { handleMcpJsonRpc } from '../mcp/handler.js';
+import type { StoredFileEntry } from '../storage/types.js';
+
+const MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+};
+
+function sendJson(res: ServerResponse, status: number, payload: unknown): void {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': String(Buffer.byteLength(body)),
+  });
+  res.end(body);
+}
+
+async function readJsonBody(req: IncomingMessage, maxBytes = 10 * 1024 * 1024): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > maxBytes) throw new Error('Request body too large');
+    chunks.push(buf);
+  }
+  if (chunks.length === 0) return {};
+  return JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>;
+}
+
+export function createRequestHandler(deps: {
+  hub: AgentGearHubService;
+  auth: AuthResolver;
+  webDistDir?: string;
+}) {
+  const { hub, auth, webDistDir } = deps;
+
+  return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const method = (req.method || 'GET').toUpperCase();
+    const url = new URL(req.url || '/', 'http://localhost');
+    const path = url.pathname;
+
+    try {
+      // Health check (unauthenticated)
+      if (method === 'GET' && path === '/healthz') {
+        sendJson(res, 200, { ok: true, service: 'agentgear', version: '0.1.0' });
+        return;
+      }
+
+      // RFC 9728 OAuth 2.1 Protected Resource Metadata for MCP clients (Claude Code, Cursor, VS Code, Grok Build)
+      if (
+        method === 'GET' &&
+        (path === '/.well-known/oauth-protected-resource' || path === '/.well-known/oauth-protected-resource/mcp')
+      ) {
+        sendJson(res, 200, {
+          resource: `${hub.cfg.publicUrl}/mcp`,
+          authorization_servers: hub.cfg.oidcIssuer ? [hub.cfg.oidcIssuer] : [],
+          bearer_methods_supported: ['header'],
+          scopes_supported: ['openid', 'profile', 'email'],
+        });
+        return;
+      }
+
+      // Live HTTP Claude Code Marketplace (unauthenticated or bearer-optional)
+      if (method === 'GET' && path === '/marketplace/claude/.claude-plugin/marketplace.json') {
+        const catalog = hub.listCatalog();
+        const shaMap = new Map<string, string>();
+        for (const item of catalog) {
+          const arch = await hub.getOrBuildArchiveByDigest(item.digest).catch(() => null);
+          if (arch) shaMap.set(item.digest, arch.sha256);
+        }
+        const manifest = buildClaudeHttpMarketplace({
+          publicUrl: hub.cfg.publicUrl,
+          marketplaceName: hub.cfg.marketplaceName,
+          marketplaceOwner: hub.cfg.marketplaceOwner,
+          catalog,
+          getArchiveSha256: (digest) => shaMap.get(digest) ?? null,
+        });
+        sendJson(res, 200, manifest);
+        return;
+      }
+
+      const archiveMatch = path.match(/^\/marketplace\/archives\/(.+)\.zip$/);
+      if (method === 'GET' && archiveMatch) {
+        const digest = decodeURIComponent(archiveMatch[1]);
+        const cached = await hub.getOrBuildArchiveByDigest(digest);
+        if (!cached) {
+          sendJson(res, 404, { error: 'Archive not found' });
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': 'application/zip',
+          'Content-Length': String(cached.zip.length),
+          'X-Content-SHA256': cached.sha256,
+        });
+        res.end(cached.zip);
+        return;
+      }
+
+      // Browser OIDC PKCE login / callback / logout
+      if (method === 'GET' && path === '/api/v1/auth/login') {
+        await auth.startOidcLogin(res);
+        return;
+      }
+      if (method === 'GET' && path === '/api/v1/auth/callback') {
+        await auth.handleOidcCallback(req, res, url);
+        return;
+      }
+      if (method === 'POST' && path === '/api/v1/auth/logout') {
+        auth.handleLogout(res);
+        return;
+      }
+
+      // Public read-only catalog & info endpoints (when PUBLIC_CATALOG=true, default)
+      if (method === 'GET' && path === '/api/v1/info') {
+        sendJson(res, 200, {
+          service: 'agentgear',
+          version: '0.1.0',
+          publicUrl: hub.cfg.publicUrl,
+          ociRegistry: hub.cfg.ociRegistry,
+          ociRepoPrefix: hub.cfg.ociRepoPrefix,
+          authMode: hub.cfg.authMode,
+          oidcIssuer: hub.cfg.oidcIssuer || null,
+          oidcLoginEnabled: Boolean(hub.cfg.oidcIssuer && hub.cfg.oidcClientId),
+          marketplaceName: hub.cfg.marketplaceName,
+          mcpRegistryUrl: hub.cfg.mcpRegistryUrl || null,
+          publicCatalog: hub.cfg.publicCatalog,
+        });
+        return;
+      }
+
+      if (hub.cfg.publicCatalog && method === 'GET' && path === '/api/v1/mcp-catalog') {
+        const result = await listMcpCatalog({ registryUrl: hub.cfg.mcpRegistryUrl, storage: hub.storage });
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (hub.cfg.publicCatalog && method === 'GET') {
+        if (path === '/api/v1/catalog') {
+          const query = url.searchParams.get('q') || undefined;
+          const tag = url.searchParams.get('tag') || undefined;
+          sendJson(res, 200, { skills: hub.listCatalog({ query, tag }) });
+          return;
+        }
+        const versionsMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/versions$/);
+        if (versionsMatch) {
+          sendJson(res, 200, { name: versionsMatch[1], versions: hub.listVersions(versionsMatch[1]) });
+          return;
+        }
+        const fileMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/files\/(.+)$/);
+        if (fileMatch) {
+          const version = url.searchParams.get('version') || undefined;
+          const loaded = await hub.readPublishedSkillFile(fileMatch[1], decodeURIComponent(fileMatch[2]), version);
+          if (!loaded) {
+            sendJson(res, 404, { error: 'Skill or file not found' });
+            return;
+          }
+          sendJson(res, 200, {
+            release: loaded.release,
+            files: loaded.files,
+            content: loaded.content.toString('utf8'),
+          });
+          return;
+        }
+      }
+
+      // Authenticated API & MCP endpoints
+      if (path.startsWith('/api/') || path === '/mcp') {
+        const caller = await auth.resolve(req);
+        if (!caller) {
+          if (path === '/mcp' && hub.cfg.oidcIssuer) {
+            res.setHeader(
+              'WWW-Authenticate',
+              `Bearer resource_metadata="${hub.cfg.publicUrl}/.well-known/oauth-protected-resource"`
+            );
+          }
+          sendJson(res, 401, { error: 'Unauthorized' });
+          return;
+        }
+
+        // Built-in Streamable HTTP MCP Server
+        if (method === 'POST' && path === '/mcp') {
+          const body = await readJsonBody(req);
+          const rpcResp = await handleMcpJsonRpc(body, caller, hub);
+          sendJson(res, 200, rpcResp);
+          return;
+        }
+
+        if (method === 'GET' && path === '/api/v1/me') {
+          sendJson(res, 200, { caller, ociRegistry: hub.cfg.ociRegistry, ociRepoPrefix: hub.cfg.ociRepoPrefix });
+          return;
+        }
+
+        if (method === 'GET' && path === '/api/v1/mcp-catalog') {
+          const result = await listMcpCatalog({ registryUrl: hub.cfg.mcpRegistryUrl, storage: hub.storage });
+          sendJson(res, 200, result);
+          return;
+        }
+
+        const mcpOverrideMatch = path.match(/^\/api\/v1\/mcp-catalog\/(.+)$/);
+        if (mcpOverrideMatch) {
+          const serverName = decodeURIComponent(mcpOverrideMatch[1]);
+          if (method === 'PUT') {
+            if (!caller.canPublish) {
+              sendJson(res, 403, { error: 'Editing MCP catalog metadata requires publisher role' });
+              return;
+            }
+            const body = await readJsonBody(req);
+            const saved = hub.storage.upsertMcpOverride({
+              name: serverName,
+              ...(typeof body.title === 'string' && body.title.trim() ? { title: body.title.trim() } : {}),
+              ...(typeof body.description === 'string' ? { description: body.description.trim() } : {}),
+              ...(typeof body.category === 'string' && body.category.trim() ? { category: body.category.trim() } : {}),
+              ...(typeof body.owner === 'string' && body.owner.trim() ? { owner: body.owner.trim() } : {}),
+              ...(Array.isArray(body.tags) ? { tags: body.tags.map(String).filter(Boolean) } : {}),
+              ...(typeof body.notes === 'string' ? { notes: body.notes.trim() } : {}),
+              updatedBy: caller.username,
+              updatedAt: new Date().toISOString(),
+            });
+            sendJson(res, 200, { override: saved });
+            return;
+          }
+          if (method === 'DELETE') {
+            if (!caller.canPublish) {
+              sendJson(res, 403, { error: 'Resetting MCP catalog metadata requires publisher role' });
+              return;
+            }
+            const deleted = hub.storage.deleteMcpOverride(serverName);
+            sendJson(res, deleted ? 200 : 404, deleted ? { deleted: true } : { error: 'Override not found' });
+            return;
+          }
+        }
+
+        if (method === 'GET' && path === '/api/v1/catalog') {
+          const query = url.searchParams.get('q') || undefined;
+          const tag = url.searchParams.get('tag') || undefined;
+          sendJson(res, 200, { skills: hub.listCatalog({ query, tag }) });
+          return;
+        }
+
+        const versionsMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/versions$/);
+        if (method === 'GET' && versionsMatch) {
+          sendJson(res, 200, { name: versionsMatch[1], versions: hub.listVersions(versionsMatch[1]) });
+          return;
+        }
+
+        const fileMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/files\/(.+)$/);
+        if (method === 'GET' && fileMatch) {
+          const version = url.searchParams.get('version') || undefined;
+          const loaded = await hub.readPublishedSkillFile(fileMatch[1], decodeURIComponent(fileMatch[2]), version);
+          if (!loaded) {
+            sendJson(res, 404, { error: 'Skill or file not found' });
+            return;
+          }
+          sendJson(res, 200, {
+            release: loaded.release,
+            files: loaded.files,
+            content: loaded.content.toString('utf8'),
+          });
+          return;
+        }
+
+        if (method === 'POST' && path === '/api/v1/skills/publish') {
+          if (!caller.canPublish) {
+            sendJson(res, 403, { error: 'Publishing shared skills requires publisher role' });
+            return;
+          }
+          const body = await readJsonBody(req);
+          const files = Array.isArray(body.files) ? (body.files as StoredFileEntry[]) : [];
+          const version = typeof body.version === 'string' ? body.version.trim() : '';
+          if (!version || files.length === 0) {
+            sendJson(res, 400, { error: 'version and files[] are required' });
+            return;
+          }
+          const release = await hub.publishSkill({
+            files,
+            version,
+            publishedBy: caller.username,
+            origin: body.origin === 'git' ? 'git' : 'runtime',
+            sourceUrl: typeof body.sourceUrl === 'string' ? body.sourceUrl : undefined,
+            sourceRevision: typeof body.sourceRevision === 'string' ? body.sourceRevision : undefined,
+            tags: Array.isArray(body.tags) ? body.tags.map(String) : undefined,
+            mcpServers: Array.isArray(body.mcpServers) ? body.mcpServers.map(String) : undefined,
+          });
+          sendJson(res, 201, { release });
+          return;
+        }
+
+        if (method === 'GET' && path === '/api/v1/drafts') {
+          sendJson(res, 200, { drafts: hub.listDrafts(caller.username) });
+          return;
+        }
+
+        if ((method === 'POST' || method === 'PUT') && path === '/api/v1/drafts') {
+          const body = await readJsonBody(req);
+          const files = Array.isArray(body.files) ? (body.files as StoredFileEntry[]) : [];
+          const draft = hub.upsertDraft({
+            owner: caller.username,
+            files,
+            tags: Array.isArray(body.tags) ? body.tags.map(String) : undefined,
+            mcpServers: Array.isArray(body.mcpServers) ? body.mcpServers.map(String) : undefined,
+            autoLearned: Boolean(body.autoLearned),
+          });
+          sendJson(res, 200, { draft });
+          return;
+        }
+
+        const promoteMatch = path.match(/^\/api\/v1\/drafts\/([a-z0-9-]+)\/promote$/);
+        if (method === 'POST' && promoteMatch) {
+          if (!caller.canPublish) {
+            sendJson(res, 403, { error: 'Promoting drafts requires publisher role' });
+            return;
+          }
+          const body = await readJsonBody(req);
+          const version = typeof body.version === 'string' ? body.version : undefined;
+          const release = await hub.promoteDraft({
+            owner: caller.username,
+            name: promoteMatch[1],
+            version,
+            publishedBy: caller.username,
+          });
+          sendJson(res, 201, { release });
+          return;
+        }
+
+        const draftItemMatch = path.match(/^\/api\/v1\/drafts\/([a-z0-9-]+)$/);
+        if (draftItemMatch) {
+          if (method === 'GET') {
+            const draft = hub.getDraft(caller.username, draftItemMatch[1]);
+            sendJson(res, draft ? 200 : 404, draft ? { draft } : { error: 'Draft not found' });
+            return;
+          }
+          if (method === 'DELETE') {
+            const deleted = hub.deleteDraft(caller.username, draftItemMatch[1]);
+            sendJson(res, deleted ? 200 : 404, deleted ? { deleted: true } : { error: 'Draft not found' });
+            return;
+          }
+        }
+
+        // Server-Sent Events for live consumer cache invalidation
+        if (method === 'GET' && path === '/api/v1/events') {
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream',
+            'Cache-Control': 'no-cache',
+            Connection: 'keep-alive',
+          });
+          res.write(`event: connected\ndata: ${JSON.stringify({ ok: true })}\n\n`);
+          const onEvent = (ev: HubEvent) => {
+            res.write(`event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`);
+          };
+          hub.events.on('hub', onEvent);
+          req.on('close', () => hub.events.off('hub', onEvent));
+          return;
+        }
+
+        sendJson(res, 404, { error: 'Not found' });
+        return;
+      }
+
+      // Static Web UI serving (if built)
+      if (webDistDir && existsSync(webDistDir)) {
+        const safePath = path === '/' ? 'index.html' : path.replace(/^\/+/, '');
+        const candidate = resolve(webDistDir, safePath);
+        const filePath =
+          candidate.startsWith(resolve(webDistDir)) && existsSync(candidate) && !candidate.endsWith('/')
+            ? candidate
+            : join(webDistDir, 'index.html');
+        if (existsSync(filePath)) {
+          const data = readFileSync(filePath);
+          const mime = MIME_TYPES[extname(filePath)] || 'application/octet-stream';
+          res.writeHead(200, { 'Content-Type': mime, 'Content-Length': String(data.length) });
+          res.end(data);
+          return;
+        }
+      }
+
+      sendJson(res, 404, { error: 'Not found' });
+    } catch (err) {
+      const msg = (err as Error).message || 'Internal error';
+      const status =
+        /Invalid SKILL\.md|failed security lint|required|not found|Unsafe archive/i.test(msg) ? 400 : 500;
+      sendJson(res, status, { error: msg });
+    }
+  };
+}

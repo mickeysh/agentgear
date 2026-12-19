@@ -1,0 +1,29 @@
+services:
+  registry:
+    image: registry:2
+    ports:
+      - "5000:5000"
+    volumes:
+      - registry-data:/var/lib/registry
+
+  agentgear:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    ports:
+      - "8090:8090"
+    environment:
+      PORT: "8090"
+      PUBLIC_URL: "http://localhost:8090"
+      OCI_REGISTRY: "registry:5000"
+      OCI_REPO_PREFIX: "skills"
+      OCI_INSECURE_HTTP: "true"
+      AUTH_MODE: "dev"
+    volumes:
+      - agentgear-data:/data
+    depends_on:
+      - registry
+
+volumes:
+  registry-data:
+  agentgear-data:

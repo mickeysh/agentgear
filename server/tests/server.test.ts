@@ -1,0 +1,212 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import {
+  ContentAddressedSkillStore,
+  OCI_IMAGE_MANIFEST_MEDIA_TYPE,
+  OciRegistryClient,
+  sha256Digest,
+} from '@agentgear/core';
+import { loadConfig } from '../src/config.js';
+import { SqliteStorageProvider } from '../src/storage/sqlite.js';
+import { AgentGearHubService } from '../src/hub/service.js';
+import { handleMcpJsonRpc } from '../src/mcp/handler.js';
+import { buildClaudeHttpMarketplace } from '../src/marketplace/exporter.js';
+
+function createMockOciFetch(): typeof fetch {
+  const blobs = new Map<string, Buffer>();
+  const manifests = new Map<string, { bytes: Buffer; digest: string }>();
+  let seq = 0;
+
+  return async (input, init = {}) => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
+    const method = (init.method || 'GET').toUpperCase();
+
+    const blobMatch = url.pathname.match(/^\/v2\/(.+)\/blobs\/(sha256:[0-9a-f]{64})$/);
+    if (blobMatch) {
+      const b = blobs.get(blobMatch[2]);
+      if (!b) return new Response(null, { status: 404 });
+      return new Response(method === 'HEAD' ? null : new Uint8Array(b), {
+        status: 200,
+        headers: { 'Content-Length': String(b.length), 'Docker-Content-Digest': blobMatch[2] },
+      });
+    }
+
+    if (method === 'POST' && url.pathname.endsWith('/blobs/uploads/')) {
+      return new Response(null, { status: 202, headers: { Location: `/v2/uploads/${++seq}` } });
+    }
+
+    if (method === 'PUT' && url.pathname.startsWith('/v2/uploads/')) {
+      const digest = url.searchParams.get('digest') || '';
+      const body = Buffer.from(init.body as Uint8Array);
+      blobs.set(digest, body);
+      return new Response(null, { status: 201, headers: { 'Docker-Content-Digest': digest } });
+    }
+
+    const manMatch = url.pathname.match(/^\/v2\/(.+)\/manifests\/(.+)$/);
+    if (manMatch) {
+      const key = `${manMatch[1]}:${manMatch[2]}`;
+      if (method === 'PUT') {
+        const body = Buffer.from(init.body as Uint8Array);
+        const digest = sha256Digest(body);
+        manifests.set(key, { bytes: body, digest });
+        manifests.set(`${manMatch[1]}:${digest}`, { bytes: body, digest });
+        return new Response(null, { status: 201, headers: { 'Docker-Content-Digest': digest } });
+      }
+      const found = manifests.get(key);
+      if (!found) return new Response(null, { status: 404 });
+      return new Response(method === 'HEAD' ? null : new Uint8Array(found.bytes), {
+        status: 200,
+        headers: { 'Content-Type': OCI_IMAGE_MANIFEST_MEDIA_TYPE, 'Docker-Content-Digest': found.digest },
+      });
+    }
+
+    return new Response(null, { status: 404 });
+  };
+}
+
+const SAMPLE_SKILL_MD = `---
+name: k8s-pod-triage
+description: Diagnose CrashLoopBackOff, OOMKilled, and ImagePullBackOff pods safely
+license: Apache-2.0
+metadata:
+  title: Kubernetes Pod Triage
+  tags: kubernetes,triage,ops
+---
+
+## Steps
+1. Check pod events and termination state.
+2. Fetch previous container logs if restarted.
+`;
+
+test('MCP server + Hub service end-to-end: save_skill -> promote_skill -> search/load/read -> IDE marketplaces', async () => {
+  const tmpDir = mkdtempSync(join(tmpdir(), 'agentgear-srv-'));
+  const mirrorDir = join(tmpDir, 'marketplace-mirror');
+
+  try {
+    const cfg = loadConfig({
+      DATA_DIR: tmpDir,
+      SQLITE_PATH: ':memory:',
+      STORE_DIR: join(tmpDir, 'store'),
+      OCI_REGISTRY: 'harbor.test.local',
+      OCI_REPO_PREFIX: 'skills',
+      OCI_INSECURE_HTTP: 'true',
+      PUBLIC_URL: 'https://agentgear.test.local',
+      MARKETPLACE_MIRROR_DIR: mirrorDir,
+    });
+
+    const storage = new SqliteStorageProvider(':memory:');
+    const oci = new OciRegistryClient({
+      insecureHttp: true,
+      allowedRegistries: ['harbor.test.local'],
+      fetchImpl: createMockOciFetch(),
+    });
+    const store = new ContentAddressedSkillStore(cfg.storeDir);
+    const hub = new AgentGearHubService(cfg, storage, oci, store);
+
+    const regularUser = { username: 'alice', groups: ['users'], canPublish: false, authType: 'dev' as const };
+    const publisher = { username: 'alice', groups: ['publishers'], canPublish: true, authType: 'dev' as const };
+
+    // 1. MCP initialize & tools/list
+    const initResp = (await handleMcpJsonRpc({ id: 1, method: 'initialize' }, regularUser, hub)) as {
+      result: { serverInfo: { name: string } };
+    };
+    assert.equal(initResp.result.serverInfo.name, 'agentgear');
+
+    const toolsResp = (await handleMcpJsonRpc({ id: 2, method: 'tools/list' }, regularUser, hub)) as {
+      result: { tools: Array<{ name: string }> };
+    };
+    assert.equal(toolsResp.result.tools.length, 5);
+
+    // 2. Regular user saves a multi-file personal draft via MCP
+    const saveResp = (await handleMcpJsonRpc(
+      {
+        id: 3,
+        method: 'tools/call',
+        params: {
+          name: 'save_skill',
+          arguments: {
+            skillMd: SAMPLE_SKILL_MD,
+            files: [{ path: 'references/exit-codes.md', content: '137 = OOMKilled\n' }],
+            mcpServers: ['com.example/k8s-mcp'],
+          },
+        },
+      },
+      regularUser,
+      hub
+    )) as { result: { content: Array<{ text: string }> } };
+    const savedPayload = JSON.parse(saveResp.result.content[0].text);
+    assert.equal(savedPayload.saved, true);
+    assert.equal(savedPayload.name, 'k8s-pod-triage');
+
+    // 3. Regular user cannot promote (RBAC enforced)
+    const deniedResp = (await handleMcpJsonRpc(
+      { id: 4, method: 'tools/call', params: { name: 'promote_skill', arguments: { name: 'k8s-pod-triage' } } },
+      regularUser,
+      hub
+    )) as { result: { isError?: boolean; content: Array<{ text: string }> } };
+    assert.equal(deniedResp.result.isError, true);
+    assert.match(deniedResp.result.content[0].text, /Forbidden/);
+
+    // 4. Publisher promotes draft -> immutable APS OCI artifact in Harbor + Git Marketplace Mirror
+    const promoteResp = (await handleMcpJsonRpc(
+      {
+        id: 5,
+        method: 'tools/call',
+        params: { name: 'promote_skill', arguments: { name: 'k8s-pod-triage', version: '1.0.0' } },
+      },
+      publisher,
+      hub
+    )) as { result: { content: Array<{ text: string }> } };
+    const promoted = JSON.parse(promoteResp.result.content[0].text);
+    assert.equal(promoted.promoted, true);
+    assert.equal(promoted.release.version, '1.0.0');
+    assert.match(promoted.release.digest, /^sha256:[0-9a-f]{64}$/);
+
+    // 5. Search, load, and read bundled resource via MCP
+    const searchResp = (await handleMcpJsonRpc(
+      { id: 6, method: 'tools/call', params: { name: 'search_skills', arguments: { query: 'OOMKilled' } } },
+      regularUser,
+      hub
+    )) as { result: { content: Array<{ text: string }> } };
+    const searchData = JSON.parse(searchResp.result.content[0].text);
+    assert.equal(searchData.shared.length, 1);
+    assert.deepEqual(searchData.shared[0].mcpServers, ['com.example/k8s-mcp']);
+
+    const resResp = (await handleMcpJsonRpc(
+      {
+        id: 7,
+        method: 'tools/call',
+        params: { name: 'read_skill_resource', arguments: { name: 'k8s-pod-triage', path: 'references/exit-codes.md', version: '1.0.0' } },
+      },
+      regularUser,
+      hub
+    )) as { result: { content: Array<{ text: string }> } };
+    assert.equal(resResp.result.content[0].text, '137 = OOMKilled\n');
+
+    // 6. Verify HTTP Claude Code Marketplace + Multi-IDE Git Mirror (Claude, Cursor, Grok, VS Code)
+    const claudeHttp = buildClaudeHttpMarketplace({
+      publicUrl: cfg.publicUrl,
+      marketplaceName: cfg.marketplaceName,
+      marketplaceOwner: cfg.marketplaceOwner,
+      catalog: hub.listCatalog(),
+      getArchiveSha256: (d) => hub.getCachedArchiveByDigest(d)?.sha256 ?? null,
+    });
+    assert.equal(claudeHttp.plugins.length, 1);
+    assert.equal(claudeHttp.plugins[0].name, 'k8s-pod-triage');
+
+    for (const meta of ['.claude-plugin/marketplace.json', '.cursor-plugin/marketplace.json', '.grok-plugin/marketplace.json']) {
+      assert.equal(existsSync(join(mirrorDir, meta)), true, `missing ${meta}`);
+      const parsed = JSON.parse(readFileSync(join(mirrorDir, meta), 'utf8'));
+      assert.equal(parsed.plugins[0].source, './skills/k8s-pod-triage');
+    }
+    assert.equal(existsSync(join(mirrorDir, 'skills/k8s-pod-triage/SKILL.md')), true);
+    assert.equal(existsSync(join(mirrorDir, 'skills/k8s-pod-triage/references/exit-codes.md')), true);
+
+    storage.close();
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

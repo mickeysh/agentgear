@@ -1,0 +1,6 @@
+apiVersion: v2
+name: agentgear
+description: Vendor-neutral Agent Package Specification (OCI) Hub, MCP Server, and IDE Marketplace Exporter
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

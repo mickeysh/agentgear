@@ -1,0 +1,91 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    app.kubernetes.io/name: agentgear
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: agentgear
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: agentgear
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+      containers:
+        - name: agentgear
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8090
+          env:
+            - name: PORT
+              value: "8090"
+            - name: DATA_DIR
+              value: "/data"
+            - name: PUBLIC_URL
+              value: {{ .Values.config.publicUrl | quote }}
+            - name: OCI_REGISTRY
+              value: {{ .Values.config.ociRegistry | quote }}
+            - name: OCI_REPO_PREFIX
+              value: {{ .Values.config.ociRepoPrefix | quote }}
+            - name: OCI_INSECURE_HTTP
+              value: {{ .Values.config.ociInsecureHttp | quote }}
+            - name: AUTH_MODE
+              value: {{ .Values.config.authMode | quote }}
+            {{- if .Values.config.oidcIssuer }}
+            - name: OIDC_ISSUER
+              value: {{ .Values.config.oidcIssuer | quote }}
+            {{- end }}
+            {{- if .Values.config.oidcAudience }}
+            - name: OIDC_AUDIENCE
+              value: {{ .Values.config.oidcAudience | quote }}
+            {{- end }}
+            - name: PUBLISHER_GROUPS
+              value: {{ .Values.config.publisherGroups | quote }}
+            - name: MARKETPLACE_NAME
+              value: {{ .Values.config.marketplaceName | quote }}
+            - name: MARKETPLACE_OWNER
+              value: {{ .Values.config.marketplaceOwner | quote }}
+          {{- if .Values.existingSecret }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.existingSecret }}
+          {{- end }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      volumes:
+        - name: data
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-data
+          {{- else }}
+          emptyDir: {}
+          {{- end }}

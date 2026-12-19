@@ -1,0 +1,26 @@
+{
+  "name": "agentgear",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Open-source Agent Package Specification (OCI) skill, plugin, and toolset hub with built-in MCP server and native IDE marketplace export.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "workspaces": [
+    "packages/core",
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "build": "npm run build -w @agentgear/core && npm run build -w @agentgear/server && npm run build -w @agentgear/web",
+    "build:backend": "npm run build -w @agentgear/core && npm run build -w @agentgear/server",
+    "typecheck": "npm run typecheck -w @agentgear/core && npm run typecheck -w @agentgear/server",
+    "test": "npm run test -w @agentgear/core && npm run test -w @agentgear/server"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.3"
+  }
+}
