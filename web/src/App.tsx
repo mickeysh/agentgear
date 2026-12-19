@@ -920,75 +920,18 @@ export function App() {
                 </div>
                 <span className="pill">{plugins.length} bundles</span>
                 {me?.canPublish && (
-                  <button className="btn" onClick={() => setShowPluginBuilder((v) => !v)}>
-                    {showPluginBuilder ? 'Close Builder' : '+ New Plugin Bundle'}
+                  <button
+                    className="btn"
+                    onClick={() => {
+                      setSelected(null);
+                      setSelectedMcp(null);
+                      setShowPluginBuilder(true);
+                    }}
+                  >
+                    + New Plugin Bundle
                   </button>
                 )}
               </div>
-
-              {showPluginBuilder && me?.canPublish && (
-                <section className="card">
-                  <div className="card-head">
-                    <h3 className="card-title">Create Multi-Skill APS Plugin Bundle (plugin.v1)</h3>
-                    <span className="pill accent">application/vnd.agentpackage.plugin.v1</span>
-                  </div>
-                  <div className="card-body">
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                      <input
-                        className="input mono"
-                        placeholder="Bundle slug (e.g. ops-toolkit)"
-                        value={pluginName}
-                        onChange={(e) => setPluginName(e.target.value)}
-                      />
-                      <input
-                        className="input"
-                        placeholder="Display title (e.g. Operations Toolkit)"
-                        value={pluginTitle}
-                        onChange={(e) => setPluginTitle(e.target.value)}
-                      />
-                    </div>
-                    <input
-                      className="input"
-                      placeholder="Short description of this multi-skill plugin bundle"
-                      value={pluginDesc}
-                      onChange={(e) => setPluginDesc(e.target.value)}
-                    />
-                    <div>
-                      <div className="nav-section-label" style={{ paddingLeft: 0 }}>
-                        Select Published Skills to Bundle ({pluginSkills.length} selected)
-                      </div>
-                      <div className="chips" style={{ marginTop: 6 }}>
-                        {catalog.map((s) => {
-                          const active = pluginSkills.includes(s.name);
-                          return (
-                            <button
-                              key={s.name}
-                              type="button"
-                              className={`filter-pill mono ${active ? 'active' : ''}`}
-                              onClick={() =>
-                                setPluginSkills((prev) =>
-                                  prev.includes(s.name) ? prev.filter((x) => x !== s.name) : [...prev, s.name]
-                                )
-                              }
-                            >
-                              {active ? '✓ ' : '+ '}
-                              {s.name}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                      <button className="btn secondary" onClick={() => setShowPluginBuilder(false)}>
-                        Cancel
-                      </button>
-                      <button className="btn" disabled={publishingPlugin} onClick={() => void publishPluginBundle()}>
-                        {publishingPlugin ? 'Building & Signing...' : 'Build, Sign & Push plugin.v1'}
-                      </button>
-                    </div>
-                  </div>
-                </section>
-              )}
 
               {plugins.length === 0 ? (
                 <div className="banner">
@@ -1531,14 +1474,107 @@ export function App() {
           })()}
         </main>
 
-        {(selected || selectedMcp) && (
+        {(selected || selectedMcp || showPluginBuilder) && (
           <div
             className="drawer-backdrop"
             onClick={() => {
               setSelected(null);
               setSelectedMcp(null);
+              setShowPluginBuilder(false);
             }}
           />
+        )}
+
+        {showPluginBuilder && me?.canPublish && (
+          <aside className="inspector">
+            <div className="inspector-head">
+              <div style={{ minWidth: 0 }}>
+                <h3 className="card-title">New Plugin Bundle</h3>
+                <div className="card-slug mono">application/vnd.agentpackage.plugin.v1</div>
+              </div>
+              <button className="btn secondary" onClick={() => setShowPluginBuilder(false)}>
+                ✕
+              </button>
+            </div>
+            <div className="inspector-body">
+              <p style={{ margin: 0, color: 'var(--ag-ink-2)', fontSize: 13 }}>
+                Package related published skills into a single immutable, Ed25519-signed OCI{' '}
+                <code className="md-inline-code">plugin.v1</code> bundle installable in 1 click.
+              </p>
+
+              <div className="form-field">
+                <label className="nav-section-label" style={{ paddingLeft: 0 }}>
+                  Bundle Slug
+                </label>
+                <input
+                  className="input mono"
+                  placeholder="e.g. ops-toolkit"
+                  value={pluginName}
+                  onChange={(e) => setPluginName(e.target.value)}
+                />
+              </div>
+
+              <div className="form-field">
+                <label className="nav-section-label" style={{ paddingLeft: 0 }}>
+                  Display Title
+                </label>
+                <input
+                  className="input"
+                  placeholder="e.g. Operations Toolkit"
+                  value={pluginTitle}
+                  onChange={(e) => setPluginTitle(e.target.value)}
+                />
+              </div>
+
+              <div className="form-field">
+                <label className="nav-section-label" style={{ paddingLeft: 0 }}>
+                  Description
+                </label>
+                <textarea
+                  className="textarea"
+                  style={{ minHeight: 80 }}
+                  placeholder="Short description of this multi-skill plugin bundle"
+                  value={pluginDesc}
+                  onChange={(e) => setPluginDesc(e.target.value)}
+                />
+              </div>
+
+              <div>
+                <div className="nav-section-label" style={{ paddingLeft: 0 }}>
+                  Select Published Skills ({pluginSkills.length} selected)
+                </div>
+                <div className="chips" style={{ marginTop: 8 }}>
+                  {catalog.map((s) => {
+                    const active = pluginSkills.includes(s.name);
+                    return (
+                      <button
+                        key={s.name}
+                        type="button"
+                        className={`filter-pill mono ${active ? 'active' : ''}`}
+                        onClick={() =>
+                          setPluginSkills((prev) =>
+                            prev.includes(s.name) ? prev.filter((x) => x !== s.name) : [...prev, s.name]
+                          )
+                        }
+                      >
+                        {active ? '✓ ' : '+ '}
+                        {s.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 'auto', paddingTop: 12 }}>
+                <button className="btn secondary" onClick={() => setShowPluginBuilder(false)}>
+                  Cancel
+                </button>
+                <button className="btn" disabled={publishingPlugin} onClick={() => void publishPluginBundle()}>
+                  {publishingPlugin ? 'Building & Signing...' : 'Build, Sign & Push plugin.v1'}
+                </button>
+              </div>
+            </div>
+          </aside>
         )}
 
         {selected && (
