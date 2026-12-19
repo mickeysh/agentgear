@@ -96,7 +96,7 @@ export interface EvalRecord {
 }
 
 export interface DependencyGraph {
-  nodes: Array<{ id: string; kind: 'agent' | 'plugin' | 'skill' | 'mcp'; label: string; sub?: string }>;
+  nodes: Array<{ id: string; kind: 'agent' | 'plugin' | 'skill' | 'mcp'; label: string; sub?: string; group?: string }>;
   edges: Array<{ from: string; to: string; relation: 'uses_skill' | 'bundles_skill' | 'requires_mcp' }>;
 }
 

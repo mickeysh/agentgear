@@ -32,7 +32,7 @@ export interface EvalRecordItem {
 }
 
 export interface DependencyGraphData {
-  nodes: Array<{ id: string; kind: 'agent' | 'plugin' | 'skill' | 'mcp'; label: string; sub?: string }>;
+  nodes: Array<{ id: string; kind: 'agent' | 'plugin' | 'skill' | 'mcp'; label: string; sub?: string; group?: string }>;
   edges: Array<{ from: string; to: string; relation: 'uses_skill' | 'bundles_skill' | 'requires_mcp' }>;
 }
 
@@ -151,36 +151,202 @@ function relationColor(rel: 'uses_skill' | 'bundles_skill' | 'requires_mcp'): st
   return '#73c8fd';
 }
 
+interface DisplayNode {
+  id: string;
+  kind: 'agent' | 'plugin' | 'skill' | 'mcp';
+  label: string;
+  sub: string;
+  isCluster?: boolean;
+  clusterKey?: string;
+  memberCount?: number;
+}
+
+interface DisplayEdge {
+  from: string;
+  to: string;
+  relation: 'uses_skill' | 'bundles_skill' | 'requires_mcp';
+  weight: number;
+}
+
+function computeDirectedRoute(
+  rootId: string,
+  edges: ReadonlyArray<{ from: string; to: string }>
+): { nodes: Set<string>; edgeIdxs: Set<number> } {
+  const downstream = new Set<string>([rootId]);
+  const upstream = new Set<string>([rootId]);
+  const edgeIdxs = new Set<number>();
+
+  let changed = true;
+  while (changed) {
+    changed = false;
+    edges.forEach((e, idx) => {
+      if (downstream.has(e.from)) {
+        edgeIdxs.add(idx);
+        if (!downstream.has(e.to)) {
+          downstream.add(e.to);
+          changed = true;
+        }
+      }
+    });
+  }
+
+  changed = true;
+  while (changed) {
+    changed = false;
+    edges.forEach((e, idx) => {
+      if (upstream.has(e.to)) {
+        edgeIdxs.add(idx);
+        if (!upstream.has(e.from)) {
+          upstream.add(e.from);
+          changed = true;
+        }
+      }
+    });
+  }
+
+  return { nodes: new Set<string>([...downstream, ...upstream]), edgeIdxs };
+}
+
 export function DependencyGraphView(props: { graph: DependencyGraphData | null; onRefresh: () => void }) {
+  const [viewMode, setViewMode] = useState<'clustered' | 'expanded'>('clustered');
+  const [expandedClusters, setExpandedClusters] = useState<Set<string>>(() => new Set());
+  const [focusTargetId, setFocusTargetId] = useState<string>('');
+  const [connectedOnly, setConnectedOnly] = useState<boolean>(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [showLayers, setShowLayers] = useState({ uses_skill: true, bundles_skill: true, requires_mcp: true });
   const [pan, setPan] = useState({ x: 24, y: 20 });
-  const [zoom, setZoom] = useState(0.88);
+  const [zoom, setZoom] = useState(0.92);
   const [dragging, setDragging] = useState<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
 
   // Right-to-left column order: MCP (left) <- Skill <- Plugin <- Agent (right)
   const colOrder: Array<'mcp' | 'skill' | 'plugin' | 'agent'> = ['mcp', 'skill', 'plugin', 'agent'];
 
-  const layout = useMemo(() => {
-    if (!props.graph) return { pos: new Map<string, { x: number; y: number }>(), width: 1100, height: 600, colCounts: {} as Record<string, number> };
-    const pos = new Map<string, { x: number; y: number }>();
-    const colCounts: Record<string, number> = {};
-    const headerH = 44;
-    let maxRows = 1;
+  // 1. Build display nodes & aggregated edges (supporting Clustered, Expand-on-Click, Focus/Ego, Connected-Only)
+  const { displayNodes, displayEdges } = useMemo(() => {
+    if (!props.graph) return { displayNodes: [] as DisplayNode[], displayEdges: [] as DisplayEdge[] };
 
-    for (let ci = 0; ci < colOrder.length; ci++) {
-      const kind = colOrder[ci];
-      const items = props.graph.nodes.filter((n) => n.kind === kind);
-      colCounts[kind] = items.length;
-      if (items.length > maxRows) maxRows = items.length;
+    let rawEdges = props.graph.edges.filter((e) => showLayers[e.relation]);
+    let rawNodes = props.graph.nodes;
+
+    // Focus / Ego mode: prune strictly to the directed route of focusTargetId
+    if (focusTargetId && rawNodes.some((n) => n.id === focusTargetId)) {
+      const route = computeDirectedRoute(focusTargetId, rawEdges);
+      rawNodes = rawNodes.filter((n) => route.nodes.has(n.id));
+      rawEdges = rawEdges.filter((_, idx) => route.edgeIdxs.has(idx));
+    } else if (connectedOnly) {
+      const linked = new Set<string>();
+      for (const e of rawEdges) {
+        linked.add(e.from);
+        linked.add(e.to);
+      }
+      rawNodes = rawNodes.filter((n) => linked.has(n.id));
     }
 
-    const totalH = Math.max(480, headerH + maxRows * (GRAPH_NODE_H + GRAPH_ROW_GAP) + 40);
+    // In Focus mode or Expanded mode, show individual nodes; in Clustered mode, group skills & MCPs unless expanded
+    const shouldCluster = viewMode === 'clustered' && !focusTargetId;
+    const idToDisplayId = new Map<string, string>();
+    const outNodes: DisplayNode[] = [];
+    const clusterMembers = new Map<string, { kind: 'skill' | 'mcp'; group: string; count: number }>();
+
+    for (const n of rawNodes) {
+      if (shouldCluster && (n.kind === 'skill' || n.kind === 'mcp')) {
+        const group = n.group || (n.kind === 'skill' ? 'Unbundled Skills' : 'Uncategorized');
+        const cKey = `cluster:${n.kind}:${group}`;
+        if (!expandedClusters.has(cKey)) {
+          idToDisplayId.set(n.id, cKey);
+          const cur = clusterMembers.get(cKey);
+          if (cur) cur.count++;
+          else clusterMembers.set(cKey, { kind: n.kind, group, count: 1 });
+          continue;
+        }
+      }
+      idToDisplayId.set(n.id, n.id);
+      outNodes.push({
+        id: n.id,
+        kind: n.kind,
+        label: n.label,
+        sub: n.sub || n.id.split(':')[1] || '',
+        clusterKey:
+          shouldCluster && (n.kind === 'skill' || n.kind === 'mcp')
+            ? `cluster:${n.kind}:${n.group || (n.kind === 'skill' ? 'Unbundled Skills' : 'Uncategorized')}`
+            : undefined,
+      });
+    }
+
+    for (const [cKey, info] of clusterMembers.entries()) {
+      outNodes.push({
+        id: cKey,
+        kind: info.kind,
+        label: info.group,
+        sub: `${info.count} ${info.kind === 'skill' ? 'skills' : 'MCPs'} · click to expand`,
+        isCluster: true,
+        clusterKey: cKey,
+        memberCount: info.count,
+      });
+    }
+
+    // Aggregate edges between display nodes
+    const edgeAgg = new Map<string, DisplayEdge>();
+    for (const e of rawEdges) {
+      const from = idToDisplayId.get(e.from);
+      const to = idToDisplayId.get(e.to);
+      if (!from || !to || from === to) continue;
+      const key = `${from}|${to}|${e.relation}`;
+      const existing = edgeAgg.get(key);
+      if (existing) existing.weight++;
+      else edgeAgg.set(key, { from, to, relation: e.relation, weight: 1 });
+    }
+
+    return { displayNodes: outNodes, displayEdges: [...edgeAgg.values()] };
+  }, [props.graph, showLayers, focusTargetId, connectedOnly, viewMode, expandedClusters]);
+
+  // 2. Barycenter Y-ordering (minimizes edge crossings across columns) + centered coordinates
+  const layout = useMemo(() => {
+    const pos = new Map<string, { x: number; y: number }>();
+    const colCounts: Record<string, number> = {};
+    const byCol: Record<string, DisplayNode[]> = { mcp: [], skill: [], plugin: [], agent: [] };
+    for (const n of displayNodes) byCol[n.kind].push(n);
+
+    // Start with alphabetical order in each column
+    for (const k of colOrder) {
+      byCol[k].sort((a, b) => a.label.localeCompare(b.label));
+    }
+
+    // 2 passes of barycenter sorting (right->left then left->right)
+    const indexOfNode = () => {
+      const m = new Map<string, number>();
+      for (const k of colOrder) byCol[k].forEach((n, i) => m.set(n.id, i));
+      return m;
+    };
+    for (let pass = 0; pass < 2; pass++) {
+      const idxMap = indexOfNode();
+      for (const k of ['plugin', 'skill', 'mcp'] as const) {
+        byCol[k].sort((a, b) => {
+          const avg = (id: string) => {
+            const nbrs = displayEdges
+              .filter((e) => e.to === id || e.from === id)
+              .map((e) => idxMap.get(e.to === id ? e.from : e.to))
+              .filter((v): v is number => v !== undefined);
+            return nbrs.length ? nbrs.reduce((s, v) => s + v, 0) / nbrs.length : 999;
+          };
+          return avg(a.id) - avg(b.id) || a.label.localeCompare(b.label);
+        });
+      }
+    }
+
+    const headerH = 44;
+    let maxRows = 1;
+    for (const k of colOrder) {
+      colCounts[k] = byCol[k].length;
+      if (byCol[k].length > maxRows) maxRows = byCol[k].length;
+    }
+
+    const totalH = Math.max(460, headerH + maxRows * (GRAPH_NODE_H + GRAPH_ROW_GAP) + 36);
     for (let ci = 0; ci < colOrder.length; ci++) {
       const kind = colOrder[ci];
-      const items = props.graph.nodes.filter((n) => n.kind === kind);
+      const items = byCol[kind];
       const x = ci * (GRAPH_NODE_W + GRAPH_COL_GAP);
       const colH = items.length * GRAPH_NODE_H + Math.max(0, items.length - 1) * GRAPH_ROW_GAP;
       const startY = headerH + Math.max(0, (totalH - headerH - colH) / 2);
@@ -189,76 +355,47 @@ export function DependencyGraphView(props: { graph: DependencyGraphData | null; 
       });
     }
 
-    const width = colOrder.length * GRAPH_NODE_W + (colOrder.length - 1) * GRAPH_COL_GAP + 40;
-    return { pos, width, height: totalH, colCounts };
-  }, [props.graph]);
+    return { pos, height: totalH, colCounts };
+  }, [displayNodes, displayEdges]);
 
-  const activeEdges = useMemo(() => {
-    if (!props.graph) return [];
-    return props.graph.edges.filter((e) => showLayers[e.relation]);
-  }, [props.graph, showLayers]);
+  const activeEdges = displayEdges;
 
   const focusId = hoveredId || selectedId;
   const { connectedNodes, connectedEdges } = useMemo(() => {
     if (!focusId) return { connectedNodes: null as Set<string> | null, connectedEdges: null as Set<number> | null };
-    const downstream = new Set<string>([focusId]);
-    const upstream = new Set<string>([focusId]);
-    const edgeIdxs = new Set<number>();
-
-    // Strict directed downstream BFS (focusId -> ... -> MCP)
-    let changed = true;
-    while (changed) {
-      changed = false;
-      activeEdges.forEach((e, idx) => {
-        if (downstream.has(e.from)) {
-          edgeIdxs.add(idx);
-          if (!downstream.has(e.to)) {
-            downstream.add(e.to);
-            changed = true;
-          }
-        }
-      });
-    }
-
-    // Strict directed upstream BFS (Agent -> ... -> focusId)
-    changed = true;
-    while (changed) {
-      changed = false;
-      activeEdges.forEach((e, idx) => {
-        if (upstream.has(e.to)) {
-          edgeIdxs.add(idx);
-          if (!upstream.has(e.from)) {
-            upstream.add(e.from);
-            changed = true;
-          }
-        }
-      });
-    }
-
-    const nodes = new Set<string>([...downstream, ...upstream]);
-    return { connectedNodes: nodes, connectedEdges: edgeIdxs };
+    const route = computeDirectedRoute(focusId, activeEdges);
+    return { connectedNodes: route.nodes, connectedEdges: route.edgeIdxs };
   }, [focusId, activeEdges]);
 
   const searchMatches = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q || !props.graph) return null;
+    if (!q) return null;
     return new Set(
-      props.graph.nodes
-        .filter((n) => `${n.label} ${n.sub || ''} ${n.id}`.toLowerCase().includes(q))
+      displayNodes
+        .filter((n) => `${n.label} ${n.sub} ${n.id}`.toLowerCase().includes(q))
         .map((n) => n.id)
     );
-  }, [search, props.graph]);
+  }, [search, displayNodes]);
 
   if (!props.graph) return <div className="banner">Loading relationship graph...</div>;
 
-  const selectedNode = selectedId ? props.graph.nodes.find((n) => n.id === selectedId) : null;
+  const selectedNode = selectedId ? displayNodes.find((n) => n.id === selectedId) : null;
   const selectedOutgoing = selectedId ? activeEdges.filter((e) => e.from === selectedId) : [];
   const selectedIncoming = selectedId ? activeEdges.filter((e) => e.to === selectedId) : [];
-  const nodeById = new Map(props.graph.nodes.map((n) => [n.id, n]));
+  const nodeById = new Map(displayNodes.map((n) => [n.id, n]));
+
+  const toggleCluster = (cKey: string) => {
+    setExpandedClusters((prev) => {
+      const next = new Set(prev);
+      if (next.has(cKey)) next.delete(cKey);
+      else next.add(cKey);
+      return next;
+    });
+  };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      {/* Topology Toolbar (matches Frontdoor NetworkMapView controls) */}
+      {/* Scalable Topology Toolbar */}
       <div
         style={{
           display: 'flex',
@@ -269,40 +406,80 @@ export function DependencyGraphView(props: { graph: DependencyGraphData | null; 
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            className={`filter-pill ${viewMode === 'clustered' && !focusTargetId ? 'active' : ''}`}
+            onClick={() => {
+              setFocusTargetId('');
+              setViewMode('clustered');
+              setExpandedClusters(new Set());
+              setSelectedId(null);
+            }}
+          >
+            Clustered
+          </button>
+          <button
+            className={`filter-pill ${viewMode === 'expanded' && !focusTargetId ? 'active' : ''}`}
+            onClick={() => {
+              setFocusTargetId('');
+              setViewMode('expanded');
+              setSelectedId(null);
+            }}
+          >
+            Expanded
+          </button>
+
+          <select
+            className="input"
+            style={{ width: 210, height: 30, padding: '2px 8px', fontSize: 12 }}
+            value={focusTargetId}
+            onChange={(e) => {
+              setFocusTargetId(e.target.value);
+              setSelectedId(e.target.value || null);
+              setPan({ x: 24, y: 20 });
+              setZoom(0.92);
+            }}
+            title="Focus / Ego Mode: render only the exact route for one target"
+          >
+            <option value="">Focus: Entire Ecosystem</option>
+            {(['agent', 'plugin', 'skill', 'mcp'] as const).map((kind) => {
+              const items = props.graph!.nodes.filter((n) => n.kind === kind);
+              if (items.length === 0) return null;
+              return (
+                <optgroup key={kind} label={KIND_STYLE[kind].title}>
+                  {items.map((n) => (
+                    <option key={n.id} value={n.id}>
+                      {n.label}
+                    </option>
+                  ))}
+                </optgroup>
+              );
+            })}
+          </select>
+
           <input
             className="input"
-            style={{ width: 220, height: 32, padding: '4px 10px', fontSize: 12.5 }}
+            style={{ width: 170, height: 30, padding: '2px 10px', fontSize: 12 }}
             placeholder="Filter nodes..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
+
           <button
-            className={`filter-pill ${showLayers.uses_skill ? 'active' : ''}`}
-            onClick={() => setShowLayers((l) => ({ ...l, uses_skill: !l.uses_skill }))}
+            className={`filter-pill ${connectedOnly ? 'active' : ''}`}
+            onClick={() => setConnectedOnly((v) => !v)}
+            title="Hide unlinked nodes"
           >
-            ● Agent Links
-          </button>
-          <button
-            className={`filter-pill ${showLayers.bundles_skill ? 'active' : ''}`}
-            onClick={() => setShowLayers((l) => ({ ...l, bundles_skill: !l.bundles_skill }))}
-          >
-            ● Plugin Bundles
-          </button>
-          <button
-            className={`filter-pill ${showLayers.requires_mcp ? 'active' : ''}`}
-            onClick={() => setShowLayers((l) => ({ ...l, requires_mcp: !l.requires_mcp }))}
-          >
-            ● MCP Links
+            Connected Only
           </button>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <span className="pill">{props.graph.nodes.length} nodes</span>
+          <span className="pill">{displayNodes.length} visible</span>
           <span className="pill accent">{activeEdges.length} edges</span>
           <button className="btn secondary" style={{ padding: '4px 9px' }} onClick={() => setZoom((z) => Math.max(0.4, +(z - 0.12).toFixed(2)))}>
             −
           </button>
-          <span className="mono" style={{ fontSize: 11.5, color: 'var(--ag-ink-2)', minWidth: 40, textAlign: 'center' }}>
+          <span className="mono" style={{ fontSize: 11.5, color: 'var(--ag-ink-2)', minWidth: 38, textAlign: 'center' }}>
             {Math.round(zoom * 100)}%
           </span>
           <button className="btn secondary" style={{ padding: '4px 9px' }} onClick={() => setZoom((z) => Math.min(1.8, +(z + 0.12).toFixed(2)))}>
@@ -313,8 +490,10 @@ export function DependencyGraphView(props: { graph: DependencyGraphData | null; 
             style={{ padding: '4px 10px' }}
             onClick={() => {
               setPan({ x: 24, y: 20 });
-              setZoom(0.88);
+              setZoom(0.92);
               setSelectedId(null);
+              setFocusTargetId('');
+              setExpandedClusters(new Set());
             }}
           >
             Reset
@@ -325,12 +504,39 @@ export function DependencyGraphView(props: { graph: DependencyGraphData | null; 
         </div>
       </div>
 
+      {/* Relation Layer Toggles + Expanded Clusters Collapse Pills */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <button
+          className={`filter-pill ${showLayers.uses_skill ? 'active' : ''}`}
+          onClick={() => setShowLayers((l) => ({ ...l, uses_skill: !l.uses_skill }))}
+        >
+          ● Agent Links
+        </button>
+        <button
+          className={`filter-pill ${showLayers.bundles_skill ? 'active' : ''}`}
+          onClick={() => setShowLayers((l) => ({ ...l, bundles_skill: !l.bundles_skill }))}
+        >
+          ● Plugin Bundles
+        </button>
+        <button
+          className={`filter-pill ${showLayers.requires_mcp ? 'active' : ''}`}
+          onClick={() => setShowLayers((l) => ({ ...l, requires_mcp: !l.requires_mcp }))}
+        >
+          ● MCP Links
+        </button>
+        {expandedClusters.size > 0 && viewMode === 'clustered' && !focusTargetId && (
+          <button className="filter-pill" onClick={() => setExpandedClusters(new Set())}>
+            Collapse {expandedClusters.size} expanded group{expandedClusters.size === 1 ? '' : 's'} ✕
+          </button>
+        )}
+      </div>
+
       {/* Interactive Pan/Zoom SVG Topology Canvas */}
       <div
         style={{
           position: 'relative',
-          height: '66vh',
-          minHeight: 480,
+          height: '64vh',
+          minHeight: 460,
           borderRadius: 12,
           border: '1px solid var(--ag-line)',
           background:
@@ -392,13 +598,12 @@ export function DependencyGraphView(props: { graph: DependencyGraphData | null; 
               );
             })}
 
-            {/* Cubic Bézier Relationship Edges (Right → Left) */}
+            {/* Cubic Bézier Relationship Edges (Right → Left) with Weight Badges */}
             {activeEdges.map((e, idx) => {
               const fromPos = layout.pos.get(e.from);
               const toPos = layout.pos.get(e.to);
               if (!fromPos || !toPos) return null;
 
-              // Right-to-left: exit left side of `from`, enter right side of `to`
               const x1 = fromPos.x;
               const y1 = fromPos.y + GRAPH_NODE_H / 2;
               const x2 = toPos.x + GRAPH_NODE_W;
@@ -408,24 +613,36 @@ export function DependencyGraphView(props: { graph: DependencyGraphData | null; 
 
               const stroke = relationColor(e.relation);
               const isHighlighted = connectedEdges ? connectedEdges.has(idx) : true;
-              const opacity = connectedEdges ? (isHighlighted ? 0.94 : 0.06) : 0.42;
+              const opacity = connectedEdges ? (isHighlighted ? 0.94 : 0.06) : 0.48;
+              const strokeWidth = e.weight > 1 ? (isHighlighted && connectedEdges ? 2.8 : 2.2) : isHighlighted && connectedEdges ? 2.2 : 1.4;
+              const mx = (x1 + x2) / 2;
+              const my = (y1 + y2) / 2;
 
               return (
-                <path
-                  key={`${e.from}-${e.to}-${idx}`}
-                  d={d}
-                  fill="none"
-                  stroke={stroke}
-                  strokeWidth={isHighlighted && connectedEdges ? 2.2 : 1.4}
-                  strokeOpacity={opacity}
-                  markerEnd={`url(#arrow-${stroke.slice(1)})`}
-                  style={{ transition: 'stroke-opacity 0.14s ease' }}
-                />
+                <g key={`${e.from}-${e.to}-${idx}`}>
+                  <path
+                    d={d}
+                    fill="none"
+                    stroke={stroke}
+                    strokeWidth={strokeWidth}
+                    strokeOpacity={opacity}
+                    markerEnd={`url(#arrow-${stroke.slice(1)})`}
+                    style={{ transition: 'stroke-opacity 0.14s ease' }}
+                  />
+                  {e.weight > 1 && (
+                    <g opacity={connectedEdges ? (isHighlighted ? 1 : 0.1) : 0.9}>
+                      <rect x={mx - 15} y={my - 9} width={30} height={17} rx={8.5} fill="#080e1a" stroke={stroke} strokeWidth={1} />
+                      <text x={mx} y={my + 3} fill="#e2e8f0" fontSize={9.5} fontWeight={700} textAnchor="middle" fontFamily="monospace">
+                        ×{e.weight}
+                      </text>
+                    </g>
+                  )}
+                </g>
               );
             })}
 
-            {/* Interactive SVG Nodes */}
-            {props.graph.nodes.map((n) => {
+            {/* Interactive SVG Nodes (Cluster & Individual) */}
+            {displayNodes.map((n) => {
               const p = layout.pos.get(n.id);
               if (!p) return null;
               const st = KIND_STYLE[n.kind];
@@ -445,6 +662,10 @@ export function DependencyGraphView(props: { graph: DependencyGraphData | null; 
                   onMouseLeave={() => setHoveredId(null)}
                   onClick={(e) => {
                     e.stopPropagation();
+                    if (n.isCluster && n.clusterKey) {
+                      toggleCluster(n.clusterKey);
+                      return;
+                    }
                     setSelectedId(isSelected ? null : n.id);
                   }}
                 >
@@ -452,24 +673,21 @@ export function DependencyGraphView(props: { graph: DependencyGraphData | null; 
                     width={GRAPH_NODE_W}
                     height={GRAPH_NODE_H}
                     rx={9}
-                    fill={isSelected ? '#122645' : '#0d172b'}
-                    stroke={isSelected || isHovered ? st.color : '#223659'}
-                    strokeWidth={isSelected ? 2 : isHovered ? 1.6 : 1}
+                    fill={isSelected ? '#122645' : n.isCluster ? '#0f1c33' : '#0d172b'}
+                    stroke={isSelected || isHovered || n.isCluster ? st.color : '#223659'}
+                    strokeWidth={isSelected ? 2 : isHovered ? 1.6 : n.isCluster ? 1.3 : 1}
+                    strokeDasharray={n.isCluster ? '5 3' : undefined}
                   />
-                  {/* Left accent bar */}
                   <rect x={0} y={0} width={4} height={GRAPH_NODE_H} rx={2} fill={st.color} />
-                  {/* Kind badge */}
                   <rect x={12} y={9} width={46} height={15} rx={4} fill={st.bg} />
                   <text x={35} y={19.5} fill={st.color} fontSize={8.5} fontWeight={800} textAnchor="middle" letterSpacing="0.05em">
-                    {st.badge}
+                    {n.isCluster ? 'GROUP' : st.badge}
                   </text>
-                  {/* Node Title */}
                   <text x={64} y={20} fill="#f1f5f9" fontSize={11.5} fontWeight={700}>
                     {n.label.length > 18 ? `${n.label.slice(0, 17)}…` : n.label}
                   </text>
-                  {/* Mono Subtitle */}
                   <text x={12} y={42} fill="#8ea4c8" fontSize={10} fontFamily="monospace">
-                    {(n.sub || n.id.split(':')[1] || '').slice(0, 28)}
+                    {n.sub.slice(0, 29)}
                   </text>
                 </g>
               );
@@ -494,7 +712,7 @@ export function DependencyGraphView(props: { graph: DependencyGraphData | null; 
         >
           Flow (Right → Left): <span style={{ color: '#54e7de' }}>Agent</span> →{' '}
           <span style={{ color: '#b794f4' }}>Plugin</span> → <span style={{ color: '#73c8fd' }}>Skill</span> →{' '}
-          <span style={{ color: '#f6ad55' }}>MCP</span> · Drag to pan · Scroll to zoom
+          <span style={{ color: '#f6ad55' }}>MCP</span> · Click dashed groups to expand · Drag to pan
         </div>
       </div>
 
@@ -506,9 +724,23 @@ export function DependencyGraphView(props: { graph: DependencyGraphData | null; 
               <h3 className="card-title">{selectedNode.label}</h3>
               <div className="card-slug mono">{selectedNode.id}</div>
             </div>
-            <button className="btn secondary" onClick={() => setSelectedId(null)}>
-              ✕
-            </button>
+            <div style={{ display: 'flex', gap: 8 }}>
+              {!selectedNode.isCluster && focusTargetId !== selectedNode.id && (
+                <button
+                  className="btn"
+                  onClick={() => {
+                    setFocusTargetId(selectedNode.id);
+                    setPan({ x: 24, y: 20 });
+                    setZoom(0.92);
+                  }}
+                >
+                  Focus This Route
+                </button>
+              )}
+              <button className="btn secondary" onClick={() => setSelectedId(null)}>
+                ✕
+              </button>
+            </div>
           </div>
           <div className="card-body" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
             <div>
@@ -522,6 +754,7 @@ export function DependencyGraphView(props: { graph: DependencyGraphData | null; 
                   selectedOutgoing.map((e, i) => (
                     <span className="chip mono" key={i}>
                       → {nodeById.get(e.to)?.label || e.to}
+                      {e.weight > 1 ? ` (×${e.weight})` : ''}
                     </span>
                   ))
                 )}
@@ -538,6 +771,7 @@ export function DependencyGraphView(props: { graph: DependencyGraphData | null; 
                   selectedIncoming.map((e, i) => (
                     <span className="chip mcp mono" key={i}>
                       ← {nodeById.get(e.from)?.label || e.from}
+                      {e.weight > 1 ? ` (×${e.weight})` : ''}
                     </span>
                   ))
                 )}

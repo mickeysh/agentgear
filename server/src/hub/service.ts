@@ -585,32 +585,49 @@ export class AgentGearHubService {
 
   // ---- Resolved Dependency / BOM Graph (Agent -> Plugin -> Skill -> MCP) ----
 
-  buildDependencyGraph(mcpServersCatalog: readonly { name: string; title: string }[] = []): DependencyGraph {
+  buildDependencyGraph(
+    mcpServersCatalog: readonly { name: string; title: string; category?: string }[] = []
+  ): DependencyGraph {
     const nodes: DependencyGraph['nodes'] = [];
     const edges: DependencyGraph['edges'] = [];
     const seenNodes = new Set<string>();
 
-    const addNode = (id: string, kind: 'agent' | 'plugin' | 'skill' | 'mcp', label: string, sub?: string) => {
+    const addNode = (
+      id: string,
+      kind: 'agent' | 'plugin' | 'skill' | 'mcp',
+      label: string,
+      sub?: string,
+      group?: string
+    ) => {
       if (seenNodes.has(id)) return;
       seenNodes.add(id);
-      nodes.push({ id, kind, label, ...(sub ? { sub } : {}) });
+      nodes.push({ id, kind, label, ...(sub ? { sub } : {}), ...(group ? { group } : {}) });
     };
 
-    const mcpTitles = new Map(mcpServersCatalog.map((m) => [m.name, m.title]));
+    const mcpByName = new Map(mcpServersCatalog.map((m) => [m.name, m]));
     for (const m of mcpServersCatalog) {
-      addNode(`mcp:${m.name}`, 'mcp', m.title, m.name.split('/').pop());
+      addNode(`mcp:${m.name}`, 'mcp', m.title, m.name.split('/').pop(), m.category || 'Uncategorized');
+    }
+
+    const plugins = this.storage.listPlugins();
+    const skillToPluginTitle = new Map<string, string>();
+    for (const p of plugins) {
+      for (const sk of p.skills) {
+        if (!skillToPluginTitle.has(sk)) skillToPluginTitle.set(sk, p.title);
+      }
     }
 
     const skills = this.storage.listCatalog();
     for (const s of skills) {
-      addNode(`skill:${s.name}`, 'skill', s.title, `v${s.latestVersion}`);
+      const group = skillToPluginTitle.get(s.name) || 'Unbundled Skills';
+      addNode(`skill:${s.name}`, 'skill', s.title, `v${s.latestVersion}`, group);
       for (const m of s.mcpServers) {
-        addNode(`mcp:${m}`, 'mcp', mcpTitles.get(m) || m.split('/').pop() || m, m);
+        const mc = mcpByName.get(m);
+        addNode(`mcp:${m}`, 'mcp', mc?.title || m.split('/').pop() || m, m, mc?.category || 'Uncategorized');
         edges.push({ from: `skill:${s.name}`, to: `mcp:${m}`, relation: 'requires_mcp' });
       }
     }
 
-    const plugins = this.storage.listPlugins();
     for (const p of plugins) {
       addNode(`plugin:${p.name}`, 'plugin', p.title, `v${p.version}`);
       for (const sk of p.skills) {
@@ -639,7 +656,8 @@ export class AgentGearHubService {
         }
       }
       for (const m of a.mcpServers) {
-        addNode(`mcp:${m}`, 'mcp', mcpTitles.get(m) || m.split('/').pop() || m, m);
+        const mc = mcpByName.get(m);
+        addNode(`mcp:${m}`, 'mcp', mc?.title || m.split('/').pop() || m, m, mc?.category || 'Uncategorized');
         edges.push({ from: `agent:${a.id}`, to: `mcp:${m}`, relation: 'requires_mcp' });
       }
     }
