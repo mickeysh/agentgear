@@ -623,8 +623,18 @@ export class AgentGearHubService {
     const agents = this.storage.listAgents();
     for (const a of agents) {
       addNode(`agent:${a.id}`, 'agent', a.name, `v${a.version}`);
+      const agentSkillSet = new Set(a.skills);
+      const coveredByPlugin = new Set<string>();
+      for (const p of plugins) {
+        if (p.skills.length > 0 && p.skills.some((sk) => agentSkillSet.has(sk))) {
+          edges.push({ from: `agent:${a.id}`, to: `plugin:${p.name}`, relation: 'uses_skill' });
+          for (const sk of p.skills) {
+            if (agentSkillSet.has(sk)) coveredByPlugin.add(sk);
+          }
+        }
+      }
       for (const sk of a.skills) {
-        if (seenNodes.has(`skill:${sk}`)) {
+        if (seenNodes.has(`skill:${sk}`) && !coveredByPlugin.has(sk)) {
           edges.push({ from: `agent:${a.id}`, to: `skill:${sk}`, relation: 'uses_skill' });
         }
       }
