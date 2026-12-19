@@ -6,16 +6,24 @@ import test from 'node:test';
 import {
   AGENTGEAR_EXTENSION_KEY,
   APS_CONFIG_MEDIA_TYPE,
+  APS_PLUGIN_ARTIFACT_TYPE,
+  APS_PLUGIN_PAYLOAD_MEDIA_TYPE,
+  APS_SIGNATURE_ARTIFACT_TYPE,
   APS_SKILL_ARTIFACT_TYPE,
   APS_SKILL_PAYLOAD_MEDIA_TYPE,
+  buildPluginArtifact,
+  buildSignedReferrer,
   buildSkillArtifact,
   ContentAddressedSkillStore,
+  generateSigningKeyPair,
   lintSkillFiles,
   OCI_IMAGE_MANIFEST_MEDIA_TYPE,
   OciRegistryClient,
   parseSkillMd,
   sha256Digest,
+  verifyAndExtractPluginArtifact,
   verifyAndExtractSkillArtifact,
+  verifyDsseSignature,
 } from '../src/index.js';
 
 const VALID_SKILL_MD = `---
@@ -272,4 +280,84 @@ test('OciRegistryClient push/pull + ContentAddressedSkillStore end-to-end with B
   } finally {
     rmSync(tmpStore, { recursive: true, force: true });
   }
+});
+
+test('APS §13 DSSE Ed25519 signing + OCI 1.1 Referrers verification and tamper/replay rejection', () => {
+  const kp = generateSigningKeyPair();
+  const otherKp = generateSigningKeyPair();
+  const built = buildSkillArtifact({
+    files: [{ path: 'SKILL.md', content: VALID_SKILL_MD }],
+    version: '1.0.0',
+  });
+
+  const referrer = buildSignedReferrer({
+    subjectDigest: built.artifact.manifestDigest,
+    subjectSize: built.artifact.manifestBytes.length,
+    artifactType: APS_SKILL_ARTIFACT_TYPE,
+    payloadId: 'safe-db-query',
+    privateKeyPem: kp.privateKeyPem,
+    signer: 'alice',
+    issuer: 'https://agentgear.example.com',
+  });
+
+  const manifestJson = JSON.parse(referrer.manifestBytes.toString('utf8'));
+  assert.equal(manifestJson.artifactType, APS_SIGNATURE_ARTIFACT_TYPE);
+  assert.equal(manifestJson.subject.digest, built.artifact.manifestDigest);
+
+  // Valid signature verifies
+  const ok = verifyDsseSignature(built.artifact.manifestDigest, referrer.envelopeBytes, [kp.publicKeyPem]);
+  assert.equal(ok.verified, true);
+  assert.equal(ok.signer, 'alice');
+  assert.equal(ok.keyId, kp.keyId);
+
+  // Wrong public key fails closed
+  const badKey = verifyDsseSignature(built.artifact.manifestDigest, referrer.envelopeBytes, [otherKp.publicKeyPem]);
+  assert.equal(badKey.verified, false);
+
+  // Subject digest replay fails closed
+  const fakeDigest = 'sha256:' + 'f'.repeat(64);
+  const badSubject = verifyDsseSignature(fakeDigest, referrer.envelopeBytes, [kp.publicKeyPem]);
+  assert.equal(badSubject.verified, false);
+});
+
+test('APS §10 plugin.v1 multi-skill bundle builds and verifies deterministically', () => {
+  const secondSkill = `---
+name: log-triage
+description: Rapid log triage workflow
+---
+
+## Steps
+1. Query error spikes.
+`;
+
+  const artifact = buildPluginArtifact({
+    id: 'ops-toolkit',
+    title: 'Operations Toolkit',
+    description: 'Combined SQL and log triage workflows',
+    version: '0.2.0',
+    skills: [
+      { name: 'safe-db-query', files: [{ path: 'SKILL.md', content: VALID_SKILL_MD }] },
+      { name: 'log-triage', files: [{ path: 'SKILL.md', content: secondSkill }] },
+    ],
+    mcpServers: [{ id: 'io.example/db-mcp', url: 'https://mcp.example.com/db' }],
+    tags: ['ops', 'triage'],
+    author: 'alice',
+  });
+
+  assert.equal(artifact.manifest.artifactType, APS_PLUGIN_ARTIFACT_TYPE);
+  assert.equal(artifact.manifest.layers[0].mediaType, APS_PLUGIN_PAYLOAD_MEDIA_TYPE);
+
+  const verified = verifyAndExtractPluginArtifact({
+    manifestBytes: artifact.manifestBytes,
+    expectedManifestDigest: artifact.manifestDigest,
+    configBytes: artifact.configBytes,
+    layerBytes: artifact.layerBytes,
+  });
+
+  assert.equal(verified.pluginManifest.id, 'ops-toolkit');
+  assert.deepEqual(verified.pluginManifest.skills, ['safe-db-query', 'log-triage']);
+  assert.ok(verified.files.has('plugin.json'));
+  assert.ok(verified.files.has('mcp.json'));
+  assert.ok(verified.files.has('skills/safe-db-query/SKILL.md'));
+  assert.ok(verified.files.has('skills/log-triage/SKILL.md'));
 });

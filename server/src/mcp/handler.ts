@@ -93,6 +93,28 @@ const MCP_TOOLS = [
       },
     },
   },
+  {
+    name: 'list_plugins',
+    description: 'List published APS plugin.v1 multi-skill bundles in agentgear.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Optional keyword search across plugin name, title, description, and bundled skills' },
+      },
+    },
+  },
+  {
+    name: 'verify_skill_signature',
+    description: 'Cryptographically verify the OCI 1.1 Referrer DSSE signature (APS §13) of a published skill.',
+    inputSchema: {
+      type: 'object',
+      required: ['name'],
+      properties: {
+        name: { type: 'string', description: 'Published skill name' },
+        version: { type: 'string', description: 'Optional specific version (defaults to latest)' },
+      },
+    },
+  },
 ];
 
 function ok(id: string | number | null | undefined, result: unknown) {
@@ -289,6 +311,19 @@ export async function handleMcpJsonRpc(
         publishedBy: caller.username,
       });
       return ok(id, toolText(JSON.stringify({ promoted: true, release }, null, 2)));
+    }
+
+    if (toolName === 'list_plugins') {
+      const query = typeof args.query === 'string' ? args.query : undefined;
+      return ok(id, toolText(JSON.stringify({ plugins: hub.listPlugins({ query }) }, null, 2)));
+    }
+
+    if (toolName === 'verify_skill_signature') {
+      const name = String(args.name || '').trim().toLowerCase();
+      const version = typeof args.version === 'string' ? args.version : undefined;
+      if (!name) return ok(id, toolText('Missing required argument: name', true));
+      const report = await hub.verifySkillRelease(name, version);
+      return ok(id, toolText(JSON.stringify(report, null, 2)));
     }
 
     return err(id, -32601, `Unknown tool: ${toolName}`);

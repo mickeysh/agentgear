@@ -96,11 +96,17 @@ export function createRequestHandler(deps: {
           const arch = await hub.getOrBuildArchiveByDigest(item.digest).catch(() => null);
           if (arch) shaMap.set(item.digest, arch.sha256);
         }
+        const pluginBundles = hub.listPlugins();
+        for (const b of pluginBundles) {
+          const entry = await hub.getOrBuildArchiveByDigest(b.digest).catch(() => null);
+          if (entry) shaMap.set(b.digest, entry.sha256);
+        }
         const manifest = buildClaudeHttpMarketplace({
           publicUrl: hub.cfg.publicUrl,
           marketplaceName: hub.cfg.marketplaceName,
           marketplaceOwner: hub.cfg.marketplaceOwner,
           catalog,
+          pluginBundles,
           getArchiveSha256: (digest) => shaMap.get(digest) ?? null,
         });
         sendJson(res, 200, manifest);
@@ -152,7 +158,13 @@ export function createRequestHandler(deps: {
           marketplaceName: hub.cfg.marketplaceName,
           mcpRegistryUrl: hub.cfg.mcpRegistryUrl || null,
           publicCatalog: hub.cfg.publicCatalog,
+          signingKeyId: hub.signingKeyId,
         });
+        return;
+      }
+
+      if (method === 'GET' && path === '/api/v1/signing-key') {
+        sendJson(res, 200, hub.getSigningKeyInfo());
         return;
       }
 
@@ -167,6 +179,25 @@ export function createRequestHandler(deps: {
           const query = url.searchParams.get('q') || undefined;
           const tag = url.searchParams.get('tag') || undefined;
           sendJson(res, 200, { skills: hub.listCatalog({ query, tag }) });
+          return;
+        }
+        if (path === '/api/v1/plugins') {
+          const query = url.searchParams.get('q') || undefined;
+          sendJson(res, 200, { plugins: hub.listPlugins({ query }) });
+          return;
+        }
+        const verifySkillMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/verify$/);
+        if (verifySkillMatch) {
+          const version = url.searchParams.get('version') || undefined;
+          const report = await hub.verifySkillRelease(verifySkillMatch[1], version);
+          sendJson(res, 200, report);
+          return;
+        }
+        const verifyPluginMatch = path.match(/^\/api\/v1\/plugins\/([a-z0-9-]+)\/verify$/);
+        if (verifyPluginMatch) {
+          const version = url.searchParams.get('version') || undefined;
+          const report = await hub.verifyPluginRelease(verifyPluginMatch[1], version);
+          sendJson(res, 200, report);
           return;
         }
         const versionsMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/versions$/);
@@ -262,6 +293,72 @@ export function createRequestHandler(deps: {
           const query = url.searchParams.get('q') || undefined;
           const tag = url.searchParams.get('tag') || undefined;
           sendJson(res, 200, { skills: hub.listCatalog({ query, tag }) });
+          return;
+        }
+
+        if (method === 'GET' && path === '/api/v1/plugins') {
+          const query = url.searchParams.get('q') || undefined;
+          sendJson(res, 200, { plugins: hub.listPlugins({ query }) });
+          return;
+        }
+
+        if (method === 'POST' && path === '/api/v1/plugins') {
+          if (!caller.canPublish) {
+            sendJson(res, 403, { error: 'Publishing plugin bundles requires publisher role' });
+            return;
+          }
+          const body = await readJsonBody(req);
+          const name = typeof body.name === 'string' ? body.name.trim().toLowerCase() : '';
+          const title = typeof body.title === 'string' ? body.title.trim() : name;
+          const description = typeof body.description === 'string' ? body.description.trim() : '';
+          const skills = Array.isArray(body.skills) ? body.skills.map(String).filter(Boolean) : [];
+          if (!name || !description || skills.length === 0) {
+            sendJson(res, 400, { error: 'name, description, and skills[] are required' });
+            return;
+          }
+          const plugin = await hub.publishPlugin({
+            name,
+            title,
+            description,
+            version: typeof body.version === 'string' ? body.version.trim() : undefined,
+            skills,
+            tags: Array.isArray(body.tags) ? body.tags.map(String) : undefined,
+            publishedBy: caller.username,
+          });
+          sendJson(res, 201, { plugin });
+          return;
+        }
+
+        const verifyPluginMatch = path.match(/^\/api\/v1\/plugins\/([a-z0-9-]+)\/verify$/);
+        if (method === 'GET' && verifyPluginMatch) {
+          const version = url.searchParams.get('version') || undefined;
+          const report = await hub.verifyPluginRelease(verifyPluginMatch[1], version);
+          sendJson(res, 200, report);
+          return;
+        }
+
+        const verifySkillMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/verify$/);
+        if (method === 'GET' && verifySkillMatch) {
+          const version = url.searchParams.get('version') || undefined;
+          const report = await hub.verifySkillRelease(verifySkillMatch[1], version);
+          sendJson(res, 200, report);
+          return;
+        }
+
+        const signSkillMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/sign$/);
+        if (method === 'POST' && signSkillMatch) {
+          if (!caller.canPublish) {
+            sendJson(res, 403, { error: 'Signing skills requires publisher role' });
+            return;
+          }
+          const body = await readJsonBody(req).catch(() => ({} as Record<string, unknown>));
+          const version = typeof body.version === 'string' ? body.version.trim() : undefined;
+          const result = await hub.signSkillRelease({
+            name: signSkillMatch[1],
+            version,
+            signer: caller.username,
+          });
+          sendJson(res, 200, result);
           return;
         }
 

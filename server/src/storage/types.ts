@@ -43,6 +43,9 @@ export interface PublishedSkillRelease {
   fileCount: number;
   publishedAt: string;
   deprecated?: boolean;
+  signatureDigest?: string;
+  signedBy?: string;
+  signedAt?: string;
 }
 
 export interface CatalogEntry {
@@ -59,6 +62,28 @@ export interface CatalogEntry {
   publishedBy: string;
   publishedAt: string;
   versionCount: number;
+  signatureDigest?: string;
+  signedBy?: string;
+  signedAt?: string;
+}
+
+export interface PublishedPluginBundle {
+  name: string;
+  version: string;
+  digest: string;
+  ociRef: string;
+  title: string;
+  description: string;
+  skills: string[];
+  mcpServers: string[];
+  tags: string[];
+  publishedBy: string;
+  configDigest: string;
+  layerDigest: string;
+  publishedAt: string;
+  signatureDigest?: string;
+  signedBy?: string;
+  signedAt?: string;
 }
 
 export interface McpServerOverride {
@@ -91,10 +116,17 @@ export interface StorageProvider {
 
   // Published OCI Releases (immutable shared skills)
   recordRelease(release: PublishedSkillRelease): PublishedSkillRelease;
+  updateReleaseSignature(name: string, version: string, sig: { signatureDigest: string; signedBy: string; signedAt: string }): void;
   listCatalog(opts?: { query?: string; tag?: string }): CatalogEntry[];
   listVersions(name: string): PublishedSkillRelease[];
   getRelease(name: string, version?: string): PublishedSkillRelease | null;
   getReleaseByDigest(digest: string): PublishedSkillRelease | null;
+
+  // Published APS plugin.v1 multi-skill bundles
+  recordPlugin(plugin: PublishedPluginBundle): PublishedPluginBundle;
+  listPlugins(opts?: { query?: string }): PublishedPluginBundle[];
+  getPlugin(name: string, version?: string): PublishedPluginBundle | null;
+  getPluginByDigest(digest: string): PublishedPluginBundle | null;
 
   // MCP Registry metadata overrides (optional enrichment/edits from UI)
   listMcpOverrides(): McpServerOverride[];

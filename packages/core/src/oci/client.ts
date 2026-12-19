@@ -6,11 +6,22 @@
 import {
   OCI_IMAGE_MANIFEST_MEDIA_TYPE,
   type BuiltApsArtifact,
+  type OciDescriptor,
 } from '../aps/types.js';
 import {
   verifyAndExtractSkillArtifact,
   type VerifiedSkillPackage,
 } from '../aps/packager.js';
+import {
+  verifyAndExtractPluginArtifact,
+  type VerifiedPluginPackage,
+} from '../aps/plugin.js';
+import {
+  APS_SIGNATURE_ARTIFACT_TYPE,
+  verifyDsseSignature,
+  type BuiltSignatureReferrer,
+  type VerifiedSignatureResult,
+} from '../aps/signing.js';
 import type { ArchiveLimits } from '../aps/tar.js';
 
 export interface ParsedOciRef {
@@ -50,6 +61,25 @@ export interface PullSkillResult {
   requestedRef: string;
   resolvedRef: string;
   verified: VerifiedSkillPackage;
+}
+
+export interface PullPluginResult {
+  requestedRef: string;
+  resolvedRef: string;
+  verified: VerifiedPluginPackage;
+}
+
+export interface OciReferrersIndex {
+  schemaVersion: 2;
+  mediaType?: string;
+  manifests: Array<OciDescriptor & { artifactType?: string }>;
+}
+
+export interface VerifySignaturesReport {
+  subjectDigest: string;
+  verified: boolean;
+  referrerCount: number;
+  signatures: Array<VerifiedSignatureResult & { referrerDigest: string }>;
 }
 
 /** Parse an OCI reference such as `harbor.example.com/skills/foo:1.0.0` or `oci://reg/repo@sha256:...`. */
@@ -338,11 +368,89 @@ export class OciRegistryClient {
     };
   }
 
-  /** OCI 1.1 Referrers API (Phase 2 hook for Cosign signatures, scans, approvals, revocations). */
-  async listReferrers(registry: string, repository: string, digest: string): Promise<unknown> {
+  /** Pull a Plugin artifact (`application/vnd.agentpackage.plugin.v1`) and verify per APS §12. */
+  async pullPluginArtifact(targetRef: string, limits?: ArchiveLimits): Promise<PullPluginResult> {
+    const parsed = parseOciReference(targetRef);
+    this.assertRegistryAllowed(parsed.registry);
+
+    const resolvedDigest = parsed.digest ?? (await this.resolveDigest(targetRef));
+    const base = this.baseUrl(parsed.registry);
+    const manifestUrl = `${base}/v2/${parsed.repository}/manifests/${resolvedDigest}`;
+    const manifestRes = await this.ociFetch(manifestUrl, {
+      method: 'GET',
+      headers: { Accept: OCI_IMAGE_MANIFEST_MEDIA_TYPE },
+    });
+    if (!manifestRes.ok) {
+      throw new Error(`Failed to fetch OCI plugin manifest ${resolvedDigest} (${manifestRes.status})`);
+    }
+    const manifestBytes = Buffer.from(await manifestRes.arrayBuffer());
+    const manifestJson = JSON.parse(manifestBytes.toString('utf8')) as {
+      config?: { digest?: string };
+      layers?: Array<{ digest?: string }>;
+    };
+    const configDigest = manifestJson.config?.digest;
+    const layerDigest = manifestJson.layers?.[0]?.digest;
+    if (!configDigest || !layerDigest) {
+      throw new Error(`OCI plugin manifest ${resolvedDigest} is missing config or layer descriptor`);
+    }
+
+    const [configBytes, layerBytes] = await Promise.all([
+      this.fetchBlob(parsed.registry, parsed.repository, configDigest),
+      this.fetchBlob(parsed.registry, parsed.repository, layerDigest),
+    ]);
+
+    const verified = verifyAndExtractPluginArtifact({
+      manifestBytes,
+      expectedManifestDigest: resolvedDigest,
+      configBytes,
+      layerBytes,
+      limits,
+    });
+
+    return {
+      requestedRef: targetRef,
+      resolvedRef: `oci://${parsed.registry}/${parsed.repository}@${resolvedDigest}`,
+      verified,
+    };
+  }
+
+  /** Push an APS §13 signature referrer manifest to an OCI 1.1 registry. */
+  async pushSignatureReferrer(
+    targetRef: string,
+    referrer: BuiltSignatureReferrer
+  ): Promise<{ referrerDigest: string }> {
+    const parsed = parseOciReference(targetRef);
+    this.assertRegistryAllowed(parsed.registry);
+
+    await this.uploadBlobIfMissing(parsed.registry, parsed.repository, referrer.configDigest, referrer.configBytes);
+    await this.uploadBlobIfMissing(parsed.registry, parsed.repository, referrer.envelopeDigest, referrer.envelopeBytes);
+
+    const base = this.baseUrl(parsed.registry);
+    const manifestUrl = `${base}/v2/${parsed.repository}/manifests/${referrer.manifestDigest}`;
+    const putRes = await this.ociFetch(manifestUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': OCI_IMAGE_MANIFEST_MEDIA_TYPE },
+      body: new Uint8Array(referrer.manifestBytes),
+    });
+    if (putRes.status !== 201 && putRes.status !== 200) {
+      const body = await putRes.text().catch(() => '');
+      throw new Error(`OCI referrer manifest PUT failed (${putRes.status}): ${body.slice(0, 300)}`);
+    }
+    const digest = putRes.headers.get('docker-content-digest') || referrer.manifestDigest;
+    return { referrerDigest: digest };
+  }
+
+  /** OCI 1.1 Referrers API (APS §13 signatures, attestations, approvals). */
+  async listReferrers(
+    registry: string,
+    repository: string,
+    digest: string,
+    artifactType?: string
+  ): Promise<OciReferrersIndex> {
     this.assertRegistryAllowed(registry);
     const base = this.baseUrl(registry);
-    const url = `${base}/v2/${repository}/referrers/${digest}`;
+    const qs = artifactType ? `?artifactType=${encodeURIComponent(artifactType)}` : '';
+    const url = `${base}/v2/${repository}/referrers/${digest}${qs}`;
     const res = await this.ociFetch(url, {
       method: 'GET',
       headers: { Accept: 'application/vnd.oci.image.index.v1+json' },
@@ -351,6 +459,52 @@ export class OciRegistryClient {
     if (!res.ok) {
       throw new Error(`Failed to query OCI referrers for ${digest} (${res.status})`);
     }
-    return res.json();
+    const idx = (await res.json()) as OciReferrersIndex;
+    return { schemaVersion: 2, manifests: Array.isArray(idx.manifests) ? idx.manifests : [] };
+  }
+
+  /**
+   * Resolve an artifact's immutable digest, query OCI 1.1 Referrers for APS §13 signatures,
+   * download DSSE envelopes, and cryptographically verify them against `trustedPublicKeysPem`.
+   */
+  async verifyArtifactSignatures(
+    targetRef: string,
+    trustedPublicKeysPem: readonly string[]
+  ): Promise<VerifySignaturesReport> {
+    const parsed = parseOciReference(targetRef);
+    this.assertRegistryAllowed(parsed.registry);
+
+    const subjectDigest = parsed.digest ?? (await this.resolveDigest(targetRef));
+    const idx = await this.listReferrers(
+      parsed.registry,
+      parsed.repository,
+      subjectDigest,
+      APS_SIGNATURE_ARTIFACT_TYPE
+    );
+
+    const base = this.baseUrl(parsed.registry);
+    const signatures: Array<VerifiedSignatureResult & { referrerDigest: string }> = [];
+
+    for (const desc of idx.manifests) {
+      if (desc.artifactType && desc.artifactType !== APS_SIGNATURE_ARTIFACT_TYPE) continue;
+      const mRes = await this.ociFetch(`${base}/v2/${parsed.repository}/manifests/${desc.digest}`, {
+        method: 'GET',
+        headers: { Accept: OCI_IMAGE_MANIFEST_MEDIA_TYPE },
+      });
+      if (!mRes.ok) continue;
+      const mJson = (await mRes.json()) as { layers?: Array<{ digest?: string }> };
+      const envDigest = mJson.layers?.[0]?.digest;
+      if (!envDigest) continue;
+      const envBytes = await this.fetchBlob(parsed.registry, parsed.repository, envDigest);
+      const result = verifyDsseSignature(subjectDigest, envBytes, trustedPublicKeysPem);
+      signatures.push({ ...result, referrerDigest: desc.digest });
+    }
+
+    return {
+      subjectDigest,
+      verified: signatures.some((s) => s.verified),
+      referrerCount: idx.manifests.length,
+      signatures,
+    };
   }
 }

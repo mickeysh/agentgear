@@ -5,27 +5,50 @@
  * - Live SSE invalidation stream for runtime consumers (e.g. autonomous agents)
  */
 import { EventEmitter } from 'node:events';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
+  APS_PLUGIN_ARTIFACT_TYPE,
+  APS_SKILL_ARTIFACT_TYPE,
+  buildPluginArtifact,
+  buildSignedReferrer,
   buildSkillArtifact,
+  computeKeyId,
   ContentAddressedSkillStore,
+  derivePublicKeyPem,
+  generateSigningKeyPair,
   lintSkillFiles,
   OciRegistryClient,
-  packPayloadTarGz,
   parseSkillMd,
   sha256Digest,
+  verifyAndExtractPluginArtifact,
   verifyAndExtractSkillArtifact,
+  type BundledSkillInput,
   type SkillInputFile,
+  type VerifySignaturesReport,
 } from '@agentgear/core';
 import type { AgentGearConfig } from '../config.js';
 import type {
   CatalogEntry,
   DraftSkillRecord,
+  PublishedPluginBundle,
   PublishedSkillRelease,
   StorageProvider,
   StoredFileEntry,
 } from '../storage/types.js';
 import { syncMarketplaceMirrorDir } from '../marketplace/exporter.js';
 import { buildZipBuffer } from '../marketplace/zip.js';
+
+export interface PublishPluginInput {
+  name: string;
+  title: string;
+  description: string;
+  version?: string;
+  skills: string[];
+  mcpServers?: Array<{ id: string; url?: string }>;
+  tags?: string[];
+  publishedBy: string;
+}
 
 export interface PublishSkillInput {
   files: StoredFileEntry[];
@@ -39,7 +62,7 @@ export interface PublishSkillInput {
 }
 
 export interface HubEvent {
-  type: 'skill.published' | 'draft.updated';
+  type: 'skill.published' | 'draft.updated' | 'plugin.published';
   name: string;
   version?: string;
   digest?: string;
@@ -91,13 +114,51 @@ export class AgentGearHubService {
   readonly events = new EventEmitter();
   /** Verified Claude-plugin `.zip` bytes keyed by manifest digest (for HTTP Claude marketplace archives). */
   private readonly archiveCache = new Map<string, { zip: Buffer; sha256: string }>();
+  private readonly signingPrivateKeyPem: string;
+  readonly signingPublicKeyPem: string;
+  readonly signingKeyId: string;
+  readonly trustedPublicKeysPem: string[];
 
   constructor(
     readonly cfg: AgentGearConfig,
     readonly storage: StorageProvider,
     readonly oci: OciRegistryClient,
     readonly store: ContentAddressedSkillStore
-  ) {}
+  ) {
+    // Load or auto-generate persistent Ed25519 signing keypair for APS §13 signing
+    if (cfg.signingPrivateKeyPem) {
+      this.signingPrivateKeyPem = cfg.signingPrivateKeyPem;
+      this.signingPublicKeyPem = derivePublicKeyPem(this.signingPrivateKeyPem);
+      this.signingKeyId = computeKeyId(this.signingPublicKeyPem);
+    } else {
+      const keyPath = join(cfg.dataDir, 'signing-key.pem');
+      const pubPath = join(cfg.dataDir, 'signing-pub.pem');
+      if (cfg.sqlitePath !== ':memory:' && existsSync(keyPath)) {
+        this.signingPrivateKeyPem = readFileSync(keyPath, 'utf8');
+        this.signingPublicKeyPem = derivePublicKeyPem(this.signingPrivateKeyPem);
+        this.signingKeyId = computeKeyId(this.signingPublicKeyPem);
+      } else {
+        const kp = generateSigningKeyPair();
+        this.signingPrivateKeyPem = kp.privateKeyPem;
+        this.signingPublicKeyPem = kp.publicKeyPem;
+        this.signingKeyId = kp.keyId;
+        if (cfg.sqlitePath !== ':memory:') {
+          mkdirSync(cfg.dataDir, { recursive: true });
+          writeFileSync(keyPath, kp.privateKeyPem, { mode: 0o600 });
+          writeFileSync(pubPath, kp.publicKeyPem, { mode: 0o644 });
+        }
+      }
+    }
+    this.trustedPublicKeysPem = [this.signingPublicKeyPem, ...cfg.trustedPublicKeysPem];
+  }
+
+  getSigningKeyInfo(): { publicKeyPem: string; keyId: string; algorithm: string } {
+    return {
+      publicKeyPem: this.signingPublicKeyPem,
+      keyId: this.signingKeyId,
+      algorithm: 'Ed25519 / DSSE v1 (OCI 1.1 Referrers)',
+    };
+  }
 
   listCatalog(opts?: { query?: string; tag?: string }): CatalogEntry[] {
     return this.storage.listCatalog(opts);
@@ -230,6 +291,28 @@ export class AgentGearHubService {
     });
     this.archiveCache.delete(pushed.digest);
 
+    // Sign the immutable manifest digest and attach as an OCI 1.1 Referrer (APS §13)
+    let signatureDigest: string | undefined;
+    let signedBy: string | undefined;
+    let signedAt: string | undefined;
+    try {
+      const referrer = buildSignedReferrer({
+        subjectDigest: pushed.digest,
+        subjectSize: artifact.manifestBytes.length,
+        artifactType: APS_SKILL_ARTIFACT_TYPE,
+        payloadId: skill.name,
+        privateKeyPem: this.signingPrivateKeyPem,
+        signer: input.publishedBy,
+        issuer: this.cfg.publicUrl,
+      });
+      const sigRes = await this.oci.pushSignatureReferrer(targetRef, referrer);
+      signatureDigest = sigRes.referrerDigest;
+      signedBy = referrer.signer;
+      signedAt = referrer.approvedAt;
+    } catch (err) {
+      console.warn(`[agentgear] OCI 1.1 Referrer signing skipped for ${skill.name}:${input.version}:`, err instanceof Error ? err.message : err);
+    }
+
     const release: PublishedSkillRelease = {
       name: skill.name,
       version: input.version,
@@ -248,6 +331,7 @@ export class AgentGearHubService {
       layerDigest: artifact.layerDigest,
       fileCount: verified.files.size,
       publishedAt: new Date().toISOString(),
+      ...(signatureDigest ? { signatureDigest, signedBy, signedAt } : {}),
     };
 
     this.storage.recordRelease(release);
@@ -350,7 +434,42 @@ export class AgentGearHubService {
     if (cached) return cached;
 
     const release = this.storage.getReleaseByDigest(digest);
-    if (!release) return null;
+    if (!release) {
+      const bundle = this.storage.getPluginByDigest(digest);
+      if (!bundle) return null;
+      const pulled = await this.oci.pullPluginArtifact(bundle.ociRef);
+      const zipFiles: Array<{ path: string; content: Buffer; executable?: boolean }> = [
+        {
+          path: '.claude-plugin/plugin.json',
+          content: Buffer.from(
+            JSON.stringify(
+              {
+                name: bundle.name,
+                version: bundle.version,
+                description: bundle.description,
+              },
+              null,
+              2
+            ) + '\n',
+            'utf8'
+          ),
+          executable: false,
+        },
+      ];
+      for (const [relPath, file] of pulled.verified.files) {
+        if (relPath === 'plugin.json') continue;
+        zipFiles.push({
+          path: relPath,
+          content: file.content,
+          executable: file.executable,
+        });
+      }
+      const zip = buildZipBuffer(zipFiles);
+      const sha256 = sha256Digest(zip).replace(/^sha256:/, '');
+      const entry = { zip, sha256 };
+      this.archiveCache.set(digest, entry);
+      return entry;
+    }
 
     const pulled = await this.oci.pullSkillArtifact(release.ociRef);
     this.store.commitVerifiedSkill({
@@ -390,5 +509,194 @@ export class AgentGearHubService {
     const entry = { zip, sha256 };
     this.archiveCache.set(digest, entry);
     return entry;
+  }
+
+  /** Sign an existing published skill release and push its OCI 1.1 Referrer signature. */
+  async signSkillRelease(opts: {
+    name: string;
+    version?: string;
+    signer: string;
+  }): Promise<{ name: string; version: string; digest: string; signatureDigest: string; signedBy: string; signedAt: string }> {
+    const release = this.storage.getRelease(opts.name, opts.version);
+    if (!release) {
+      throw new Error(`Published skill "${opts.name}" not found`);
+    }
+    const pulled = await this.oci.pullSkillArtifact(release.ociRef);
+    const manifestBytesLen = Buffer.byteLength(JSON.stringify(pulled.verified.manifest, null, 2) + '\n', 'utf8');
+    const referrer = buildSignedReferrer({
+      subjectDigest: release.digest,
+      subjectSize: manifestBytesLen,
+      artifactType: APS_SKILL_ARTIFACT_TYPE,
+      payloadId: release.name,
+      privateKeyPem: this.signingPrivateKeyPem,
+      signer: opts.signer,
+      issuer: this.cfg.publicUrl,
+    });
+    const { referrerDigest } = await this.oci.pushSignatureReferrer(release.ociRef, referrer);
+    this.storage.updateReleaseSignature(release.name, release.version, {
+      signatureDigest: referrerDigest,
+      signedBy: referrer.signer,
+      signedAt: referrer.approvedAt,
+    });
+    return {
+      name: release.name,
+      version: release.version,
+      digest: release.digest,
+      signatureDigest: referrerDigest,
+      signedBy: referrer.signer,
+      signedAt: referrer.approvedAt,
+    };
+  }
+
+  /** Live-verify a published skill's OCI 1.1 Referrer signatures against trusted public keys. */
+  async verifySkillRelease(name: string, version?: string): Promise<VerifySignaturesReport & { name: string; version: string; ociRef: string }> {
+    const release = this.storage.getRelease(name, version);
+    if (!release) {
+      throw new Error(`Published skill "${name}" not found`);
+    }
+    const report = await this.oci.verifyArtifactSignatures(release.ociRef, this.trustedPublicKeysPem);
+    return {
+      ...report,
+      name: release.name,
+      version: release.version,
+      ociRef: release.ociRef,
+    };
+  }
+
+  // ---- APS §10 Multi-Skill Plugin Bundles (`application/vnd.agentpackage.plugin.v1`) ----
+
+  listPlugins(opts?: { query?: string }): PublishedPluginBundle[] {
+    return this.storage.listPlugins(opts);
+  }
+
+  getPlugin(name: string, version?: string): PublishedPluginBundle | null {
+    return this.storage.getPlugin(name, version);
+  }
+
+  async publishPlugin(input: PublishPluginInput): Promise<PublishedPluginBundle> {
+    if (!input.skills || input.skills.length === 0) {
+      throw new Error('A plugin bundle must include at least one published skill');
+    }
+
+    const bundledSkills: BundledSkillInput[] = [];
+    const collectedMcp = new Map<string, { id: string; url?: string }>();
+    const collectedTags = new Set<string>((input.tags || []).map((t) => t.trim().toLowerCase()).filter(Boolean));
+
+    for (const m of input.mcpServers || []) {
+      collectedMcp.set(m.id, m);
+    }
+
+    for (const skillName of [...new Set(input.skills)]) {
+      const release = this.storage.getRelease(skillName);
+      if (!release) {
+        throw new Error(`Bundled skill "${skillName}" is not published`);
+      }
+      const pulled = await this.oci.pullSkillArtifact(release.ociRef);
+      const files: SkillInputFile[] = [];
+      for (const [relPath, f] of pulled.verified.files) {
+        files.push({ path: relPath, content: f.content, executable: f.executable });
+      }
+      bundledSkills.push({ name: release.name, files });
+      for (const m of release.mcpServers) {
+        if (!collectedMcp.has(m)) collectedMcp.set(m, { id: m });
+      }
+      for (const t of release.tags) collectedTags.add(t);
+    }
+
+    const existing = this.storage.getPlugin(input.name);
+    const version =
+      input.version?.trim() ||
+      (existing
+        ? (() => {
+            const parts = existing.version.split('.').map((n) => Number.parseInt(n, 10) || 0);
+            return `${parts[0] || 1}.${parts[1] || 0}.${(parts[2] || 0) + 1}`;
+          })()
+        : '1.0.0');
+
+    const artifact = buildPluginArtifact({
+      id: input.name,
+      title: input.title || input.name,
+      description: input.description,
+      version,
+      skills: bundledSkills,
+      mcpServers: Array.from(collectedMcp.values()),
+      tags: Array.from(collectedTags),
+      author: input.publishedBy,
+    });
+
+    const targetRef = `${this.cfg.ociRegistry}/${this.cfg.ociRepoPrefix}/plugins/${input.name}:${version}`;
+    const pushed = await this.oci.pushArtifact(targetRef, artifact);
+
+    // Self-verify the built plugin artifact
+    verifyAndExtractPluginArtifact({
+      manifestBytes: artifact.manifestBytes,
+      expectedManifestDigest: pushed.digest,
+      configBytes: artifact.configBytes,
+      layerBytes: artifact.layerBytes,
+    });
+
+    let signatureDigest: string | undefined;
+    let signedBy: string | undefined;
+    let signedAt: string | undefined;
+    try {
+      const referrer = buildSignedReferrer({
+        subjectDigest: pushed.digest,
+        subjectSize: artifact.manifestBytes.length,
+        artifactType: APS_PLUGIN_ARTIFACT_TYPE,
+        payloadId: input.name,
+        privateKeyPem: this.signingPrivateKeyPem,
+        signer: input.publishedBy,
+        issuer: this.cfg.publicUrl,
+      });
+      const sigRes = await this.oci.pushSignatureReferrer(targetRef, referrer);
+      signatureDigest = sigRes.referrerDigest;
+      signedBy = referrer.signer;
+      signedAt = referrer.approvedAt;
+    } catch (err) {
+      console.warn(`[agentgear] OCI 1.1 Referrer signing skipped for plugin ${input.name}:${version}:`, err instanceof Error ? err.message : err);
+    }
+
+    const plugin: PublishedPluginBundle = {
+      name: input.name,
+      version,
+      digest: pushed.digest,
+      ociRef: pushed.resolvedRef,
+      title: input.title || input.name,
+      description: input.description,
+      skills: bundledSkills.map((s) => s.name),
+      mcpServers: Array.from(collectedMcp.keys()),
+      tags: Array.from(collectedTags),
+      publishedBy: input.publishedBy,
+      configDigest: artifact.configDigest,
+      layerDigest: artifact.layerDigest,
+      publishedAt: new Date().toISOString(),
+      ...(signatureDigest ? { signatureDigest, signedBy, signedAt } : {}),
+    };
+
+    this.storage.recordPlugin(plugin);
+    this.events.emit('hub', {
+      type: 'plugin.published',
+      name: plugin.name,
+      version: plugin.version,
+      digest: plugin.digest,
+      ociRef: plugin.ociRef,
+      at: plugin.publishedAt,
+    } satisfies HubEvent);
+
+    return plugin;
+  }
+
+  async verifyPluginRelease(name: string, version?: string): Promise<VerifySignaturesReport & { name: string; version: string; ociRef: string }> {
+    const plugin = this.storage.getPlugin(name, version);
+    if (!plugin) {
+      throw new Error(`Published plugin "${name}" not found`);
+    }
+    const report = await this.oci.verifyArtifactSignatures(plugin.ociRef, this.trustedPublicKeysPem);
+    return {
+      ...report,
+      name: plugin.name,
+      version: plugin.version,
+      ociRef: plugin.ociRef,
+    };
   }
 }

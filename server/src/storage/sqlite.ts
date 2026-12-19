@@ -8,6 +8,7 @@ import type {
   CatalogEntry,
   DraftSkillRecord,
   McpServerOverride,
+  PublishedPluginBundle,
   PublishedSkillRelease,
   StorageProvider,
   StoredFileEntry,
@@ -79,7 +80,38 @@ export class SqliteStorageProvider implements StorageProvider {
         updated_by TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS plugins (
+        name TEXT NOT NULL,
+        version TEXT NOT NULL,
+        digest TEXT NOT NULL,
+        oci_ref TEXT NOT NULL,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL,
+        skills_json TEXT NOT NULL DEFAULT '[]',
+        mcp_servers_json TEXT NOT NULL DEFAULT '[]',
+        tags_json TEXT NOT NULL DEFAULT '[]',
+        published_by TEXT NOT NULL,
+        config_digest TEXT NOT NULL,
+        layer_digest TEXT NOT NULL,
+        published_at TEXT NOT NULL,
+        signature_digest TEXT,
+        signed_by TEXT,
+        signed_at TEXT,
+        PRIMARY KEY (name, version)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_plugins_digest ON plugins(digest);
     `);
+
+    // Idempotent column additions for APS §13 signatures on existing databases
+    for (const col of ['signature_digest TEXT', 'signed_by TEXT', 'signed_at TEXT']) {
+      try {
+        this.db.exec(`ALTER TABLE releases ADD COLUMN ${col};`);
+      } catch {
+        // column already exists
+      }
+    }
   }
 
   private rowToDraft(row: Record<string, unknown>): DraftSkillRecord {
@@ -118,6 +150,30 @@ export class SqliteStorageProvider implements StorageProvider {
       fileCount: Number(row.file_count),
       publishedAt: String(row.published_at),
       deprecated: Boolean(row.deprecated),
+      ...(row.signature_digest ? { signatureDigest: String(row.signature_digest) } : {}),
+      ...(row.signed_by ? { signedBy: String(row.signed_by) } : {}),
+      ...(row.signed_at ? { signedAt: String(row.signed_at) } : {}),
+    };
+  }
+
+  private rowToPlugin(row: Record<string, unknown>): PublishedPluginBundle {
+    return {
+      name: String(row.name),
+      version: String(row.version),
+      digest: String(row.digest),
+      ociRef: String(row.oci_ref),
+      title: String(row.title),
+      description: String(row.description),
+      skills: JSON.parse(String(row.skills_json || '[]')) as string[],
+      mcpServers: JSON.parse(String(row.mcp_servers_json || '[]')) as string[],
+      tags: JSON.parse(String(row.tags_json || '[]')) as string[],
+      publishedBy: String(row.published_by),
+      configDigest: String(row.config_digest),
+      layerDigest: String(row.layer_digest),
+      publishedAt: String(row.published_at),
+      ...(row.signature_digest ? { signatureDigest: String(row.signature_digest) } : {}),
+      ...(row.signed_by ? { signedBy: String(row.signed_by) } : {}),
+      ...(row.signed_at ? { signedAt: String(row.signed_at) } : {}),
     };
   }
 
@@ -194,8 +250,9 @@ export class SqliteStorageProvider implements StorageProvider {
            name, version, digest, oci_ref, title, description, license,
            tags_json, mcp_servers_json, origin, published_by,
            source_url, source_revision, config_digest, layer_digest,
-           file_count, published_at, deprecated
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           file_count, published_at, deprecated,
+           signature_digest, signed_by, signed_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         release.name,
@@ -215,9 +272,25 @@ export class SqliteStorageProvider implements StorageProvider {
         release.layerDigest,
         release.fileCount,
         release.publishedAt,
-        release.deprecated ? 1 : 0
+        release.deprecated ? 1 : 0,
+        release.signatureDigest ?? null,
+        release.signedBy ?? null,
+        release.signedAt ?? null
       );
     return release;
+  }
+
+  updateReleaseSignature(
+    name: string,
+    version: string,
+    sig: { signatureDigest: string; signedBy: string; signedAt: string }
+  ): void {
+    this.db
+      .prepare(
+        `UPDATE releases SET signature_digest = ?, signed_by = ?, signed_at = ?
+         WHERE name = ? AND version = ?`
+      )
+      .run(sig.signatureDigest, sig.signedBy, sig.signedAt, name.toLowerCase(), version);
   }
 
   listCatalog(opts: { query?: string; tag?: string } = {}): CatalogEntry[] {
@@ -255,6 +328,9 @@ export class SqliteStorageProvider implements StorageProvider {
         publishedBy: rel.publishedBy,
         publishedAt: rel.publishedAt,
         versionCount: Number(row.version_count || 1),
+        ...(rel.signatureDigest ? { signatureDigest: rel.signatureDigest } : {}),
+        ...(rel.signedBy ? { signedBy: rel.signedBy } : {}),
+        ...(rel.signedAt ? { signedAt: rel.signedAt } : {}),
       };
     });
 
@@ -291,6 +367,78 @@ export class SqliteStorageProvider implements StorageProvider {
       .prepare('SELECT * FROM releases WHERE digest = ? LIMIT 1')
       .get(digest) as Record<string, unknown> | undefined;
     return row ? this.rowToRelease(row) : null;
+  }
+
+  recordPlugin(plugin: PublishedPluginBundle): PublishedPluginBundle {
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO plugins (
+           name, version, digest, oci_ref, title, description,
+           skills_json, mcp_servers_json, tags_json, published_by,
+           config_digest, layer_digest, published_at,
+           signature_digest, signed_by, signed_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        plugin.name,
+        plugin.version,
+        plugin.digest,
+        plugin.ociRef,
+        plugin.title,
+        plugin.description,
+        JSON.stringify(plugin.skills),
+        JSON.stringify(plugin.mcpServers),
+        JSON.stringify(plugin.tags),
+        plugin.publishedBy,
+        plugin.configDigest,
+        plugin.layerDigest,
+        plugin.publishedAt,
+        plugin.signatureDigest ?? null,
+        plugin.signedBy ?? null,
+        plugin.signedAt ?? null
+      );
+    return plugin;
+  }
+
+  listPlugins(opts: { query?: string } = {}): PublishedPluginBundle[] {
+    const rows = this.db
+      .prepare(
+        `SELECT p.* FROM plugins p
+         WHERE p.rowid = (
+           SELECT p2.rowid FROM plugins p2
+           WHERE p2.name = p.name
+           ORDER BY p2.published_at DESC, p2.rowid DESC
+           LIMIT 1
+         )
+         ORDER BY p.published_at DESC`
+      )
+      .all() as Record<string, unknown>[];
+    const items = rows.map((r) => this.rowToPlugin(r));
+    const q = opts.query?.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter((p) =>
+      `${p.name} ${p.title} ${p.description} ${p.skills.join(' ')} ${p.mcpServers.join(' ')} ${p.tags.join(' ')}`
+        .toLowerCase()
+        .includes(q)
+    );
+  }
+
+  getPlugin(name: string, version?: string): PublishedPluginBundle | null {
+    const row = version
+      ? (this.db
+          .prepare('SELECT * FROM plugins WHERE name = ? AND version = ?')
+          .get(name.toLowerCase(), version) as Record<string, unknown> | undefined)
+      : (this.db
+          .prepare('SELECT * FROM plugins WHERE name = ? ORDER BY published_at DESC, rowid DESC LIMIT 1')
+          .get(name.toLowerCase()) as Record<string, unknown> | undefined);
+    return row ? this.rowToPlugin(row) : null;
+  }
+
+  getPluginByDigest(digest: string): PublishedPluginBundle | null {
+    const row = this.db
+      .prepare('SELECT * FROM plugins WHERE digest = ? LIMIT 1')
+      .get(digest) as Record<string, unknown> | undefined;
+    return row ? this.rowToPlugin(row) : null;
   }
 
   listMcpOverrides(): McpServerOverride[] {

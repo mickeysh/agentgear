@@ -45,6 +45,36 @@ function createMockOciFetch(): typeof fetch {
       return new Response(null, { status: 201, headers: { 'Docker-Content-Digest': digest } });
     }
 
+    const refMatch = url.pathname.match(/^\/v2\/(.+)\/referrers\/(sha256:[0-9a-f]{64})$/);
+    if (refMatch && method === 'GET') {
+      const repo = refMatch[1];
+      const subjectDigest = refMatch[2];
+      const atFilter = url.searchParams.get('artifactType');
+      const items: Array<{ mediaType: string; digest: string; size: number; artifactType?: string }> = [];
+      const seen = new Set<string>();
+      for (const [k, v] of manifests.entries()) {
+        if (!k.startsWith(`${repo}:sha256:`) || seen.has(v.digest)) continue;
+        seen.add(v.digest);
+        try {
+          const parsed = JSON.parse(v.bytes.toString('utf8')) as { subject?: { digest?: string }; artifactType?: string };
+          if (parsed.subject?.digest === subjectDigest && (!atFilter || parsed.artifactType === atFilter)) {
+            items.push({
+              mediaType: OCI_IMAGE_MANIFEST_MEDIA_TYPE,
+              digest: v.digest,
+              size: v.bytes.length,
+              artifactType: parsed.artifactType,
+            });
+          }
+        } catch {
+          // ignore
+        }
+      }
+      return new Response(JSON.stringify({ schemaVersion: 2, manifests: items }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/vnd.oci.image.index.v1+json' },
+      });
+    }
+
     const manMatch = url.pathname.match(/^\/v2\/(.+)\/manifests\/(.+)$/);
     if (manMatch) {
       const key = `${manMatch[1]}:${manMatch[2]}`;
@@ -118,7 +148,7 @@ test('MCP server + Hub service end-to-end: save_skill -> promote_skill -> search
     const toolsResp = (await handleMcpJsonRpc({ id: 2, method: 'tools/list' }, regularUser, hub)) as {
       result: { tools: Array<{ name: string }> };
     };
-    assert.equal(toolsResp.result.tools.length, 5);
+    assert.equal(toolsResp.result.tools.length, 7);
 
     // 2. Regular user saves a multi-file personal draft via MCP
     const saveResp = (await handleMcpJsonRpc(
@@ -204,6 +234,40 @@ test('MCP server + Hub service end-to-end: save_skill -> promote_skill -> search
     }
     assert.equal(existsSync(join(mirrorDir, 'skills/k8s-pod-triage/SKILL.md')), true);
     assert.equal(existsSync(join(mirrorDir, 'skills/k8s-pod-triage/references/exit-codes.md')), true);
+
+    // 7. Verify APS §13 Ed25519 DSSE signature via OCI 1.1 Referrers & MCP verify_skill_signature
+    assert.ok(promoted.release.signatureDigest, 'promoted skill should be auto-signed');
+    const verifyResp = (await handleMcpJsonRpc(
+      { id: 8, method: 'tools/call', params: { name: 'verify_skill_signature', arguments: { name: 'k8s-pod-triage' } } },
+      regularUser,
+      hub
+    )) as { result: { content: Array<{ text: string }> } };
+    const verifyData = JSON.parse(verifyResp.result.content[0].text);
+    assert.equal(verifyData.verified, true);
+    assert.equal(verifyData.signatures[0].signer, 'alice');
+
+    // 8. Publish APS §10 plugin.v1 multi-skill bundle, verify its signature, and build its Claude .zip archive
+    const plugin = await hub.publishPlugin({
+      name: 'k8s-ops-pack',
+      title: 'Kubernetes Ops Pack',
+      description: 'Triage skills bundled for cluster ops',
+      skills: ['k8s-pod-triage'],
+      publishedBy: 'alice',
+    });
+    assert.equal(plugin.name, 'k8s-ops-pack');
+    assert.ok(plugin.signatureDigest, 'plugin bundle should be auto-signed');
+    const pluginVerify = await hub.verifyPluginRelease('k8s-ops-pack');
+    assert.equal(pluginVerify.verified, true);
+
+    const pluginZip = await hub.getOrBuildArchiveByDigest(plugin.digest);
+    assert.ok(pluginZip && pluginZip.zip.length > 100);
+
+    const listPluginsResp = (await handleMcpJsonRpc(
+      { id: 9, method: 'tools/call', params: { name: 'list_plugins', arguments: {} } },
+      regularUser,
+      hub
+    )) as { result: { content: Array<{ text: string }> } };
+    assert.equal(JSON.parse(listPluginsResp.result.content[0].text).plugins.length, 1);
 
     storage.close();
   } finally {

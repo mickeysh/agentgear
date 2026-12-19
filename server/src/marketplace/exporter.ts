@@ -11,7 +11,7 @@
 import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ContentAddressedSkillStore } from '@agentgear/core';
-import type { CatalogEntry } from '../storage/types.js';
+import type { CatalogEntry, PublishedPluginBundle } from '../storage/types.js';
 
 export interface MarketplacePluginEntry {
   name: string;
@@ -41,6 +41,7 @@ export function buildClaudeHttpMarketplace(opts: {
   marketplaceName: string;
   marketplaceOwner: string;
   catalog: readonly CatalogEntry[];
+  pluginBundles?: readonly PublishedPluginBundle[];
   getArchiveSha256: (digest: string) => string | null;
 }): MarketplaceManifest {
   const base = opts.publicUrl.replace(/\/+$/, '');
@@ -58,6 +59,21 @@ export function buildClaudeHttpMarketplace(opts: {
       },
     };
   });
+
+  for (const bundle of opts.pluginBundles || []) {
+    const sha256 = opts.getArchiveSha256(bundle.digest) || bundle.digest.replace(/^sha256:/, '');
+    plugins.push({
+      name: bundle.name,
+      description: `${bundle.description} (${bundle.skills.length} bundled skills)`,
+      version: bundle.version,
+      ...(bundle.tags.length > 0 ? { tags: bundle.tags } : {}),
+      source: {
+        source: 'archive',
+        url: `${base}/marketplace/archives/${encodeURIComponent(bundle.digest)}.zip`,
+        sha256,
+      },
+    });
+  }
 
   return {
     $schema: 'https://json-schema.org/draft/2020-12/schema',

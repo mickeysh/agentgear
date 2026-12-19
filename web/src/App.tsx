@@ -16,6 +16,40 @@ interface CatalogSkill {
   publishedBy: string;
   publishedAt: string;
   versionCount: number;
+  signatureDigest?: string;
+  signedBy?: string;
+  signedAt?: string;
+}
+
+interface PluginBundle {
+  name: string;
+  version: string;
+  digest: string;
+  ociRef: string;
+  title: string;
+  description: string;
+  skills: string[];
+  mcpServers: string[];
+  tags: string[];
+  publishedBy: string;
+  publishedAt: string;
+  signatureDigest?: string;
+  signedBy?: string;
+  signedAt?: string;
+}
+
+interface SignatureVerifyReport {
+  subjectDigest: string;
+  verified: boolean;
+  referrerCount: number;
+  signatures: Array<{
+    verified: boolean;
+    signer?: string;
+    keyId?: string;
+    approvedAt?: string;
+    reason?: string;
+    referrerDigest: string;
+  }>;
 }
 
 interface SkillVersion {
@@ -69,6 +103,7 @@ interface HubInfo {
   oidcLoginEnabled: boolean;
   marketplaceName: string;
   mcpRegistryUrl: string | null;
+  signingKeyId?: string;
 }
 
 const TEMPLATE_SKILL = `---
@@ -117,6 +152,12 @@ const ConnectIcon = () => (
   </svg>
 );
 
+const PluginsIcon = () => (
+  <svg className="nav-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d="M12.75 2.43a1.5 1.5 0 0 0-1.5 0l-7 4.04A1.5 1.5 0 0 0 3.5 7.77v8.46a1.5 1.5 0 0 0 .75 1.3l7 4.04a1.5 1.5 0 0 0 1.5 0l7-4.04a1.5 1.5 0 0 0 .75-1.3V7.77a1.5 1.5 0 0 0-.75-1.3l-7-4.04ZM12 4.3l5.5 3.18L12 10.65 6.5 7.48 12 4.3Zm-6.5 5.1 5.5 3.18v6.35l-5.5-3.18V9.4Zm7.5 9.53v-6.35l5.5-3.18v6.35L13 18.93Z" />
+  </svg>
+);
+
 const SidebarToggleIcon = () => (
   <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
     <path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5Zm6 0H5v14h4V5Zm2 0v14h8V5h-8Z" />
@@ -124,7 +165,7 @@ const SidebarToggleIcon = () => (
 );
 
 export function App() {
-  const [nav, setNav] = useState<'home' | 'catalog' | 'mcp' | 'drafts' | 'connect'>('home');
+  const [nav, setNav] = useState<'home' | 'catalog' | 'plugins' | 'mcp' | 'drafts' | 'connect'>('home');
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => localStorage.getItem('ag_nav_collapsed') === '1');
   const [theme, setTheme] = useState<'dark' | 'light'>(() =>
     localStorage.getItem('ag_theme') === 'light' ? 'light' : 'dark'
@@ -141,11 +182,23 @@ export function App() {
   const [mcpOnlyLinked, setMcpOnlyLinked] = useState<boolean>(false);
 
   const [catalog, setCatalog] = useState<CatalogSkill[]>([]);
+  const [plugins, setPlugins] = useState<PluginBundle[]>([]);
+  const [pluginQuery, setPluginQuery] = useState('');
+  const [showPluginBuilder, setShowPluginBuilder] = useState(false);
+  const [pluginName, setPluginName] = useState('');
+  const [pluginTitle, setPluginTitle] = useState('');
+  const [pluginDesc, setPluginDesc] = useState('');
+  const [pluginSkills, setPluginSkills] = useState<string[]>([]);
+  const [publishingPlugin, setPublishingPlugin] = useState(false);
+  const [pluginVerifyMap, setPluginVerifyMap] = useState<Record<string, SignatureVerifyReport>>({});
   const [mcpCatalog, setMcpCatalog] = useState<McpCatalogServer[]>([]);
   const [drafts, setDrafts] = useState<DraftSkill[]>([]);
 
-  // Skill Inspector & Diff state
+  // Skill Inspector, Diff & APS §13 Verification state
   const [selected, setSelected] = useState<CatalogSkill | null>(null);
+  const [sigReport, setSigReport] = useState<SignatureVerifyReport | null>(null);
+  const [verifyingSig, setVerifyingSig] = useState(false);
+  const [signingSkill, setSigningSkill] = useState(false);
   const [selectedMd, setSelectedMd] = useState<string>('');
   const [selectedFiles, setSelectedFiles] = useState<string[]>([]);
   const [selectedVersions, setSelectedVersions] = useState<SkillVersion[]>([]);
@@ -208,15 +261,17 @@ export function App() {
 
   const refresh = async (token = bearerToken) => {
     try {
-      const [infoRes, catRes, mcpRes, meRes, draftRes] = await Promise.all([
+      const [infoRes, catRes, plugRes, mcpRes, meRes, draftRes] = await Promise.all([
         fetch('/api/v1/info').then((r) => (r.ok ? r.json() : null)),
         fetch('/api/v1/catalog').then((r) => (r.ok ? r.json() : { skills: [] })),
+        fetch('/api/v1/plugins').then((r) => (r.ok ? r.json() : { plugins: [] })),
         fetch('/api/v1/mcp-catalog').then((r) => (r.ok ? r.json() : { servers: [] })),
         fetch('/api/v1/me', { headers: authHeaders(token) }).then((r) => (r.ok ? r.json() : null)),
         fetch('/api/v1/drafts', { headers: authHeaders(token) }).then((r) => (r.ok ? r.json() : { drafts: [] })),
       ]);
       if (infoRes) setInfo(infoRes);
       setCatalog(catRes.skills || []);
+      setPlugins(plugRes.plugins || []);
       setMcpCatalog(mcpRes.servers || []);
       setMe(meRes?.caller || null);
       setDrafts(draftRes.drafts || []);
@@ -232,6 +287,7 @@ export function App() {
   const openSkill = async (skill: CatalogSkill) => {
     setSelectedMcp(null);
     setSelected(skill);
+    setSigReport(null);
     setLoadingDetail(true);
     setSelectedMd('');
     setSelectedFiles([]);
@@ -270,6 +326,98 @@ export function App() {
       setDiffTargetContent(tRes?.content || '');
     } finally {
       setLoadingDiff(false);
+    }
+  };
+
+  const verifySkillSignature = async (skillName: string) => {
+    setVerifyingSig(true);
+    setSigReport(null);
+    try {
+      const res = await fetch(`/api/v1/skills/${encodeURIComponent(skillName)}/verify`);
+      const data = await res.json();
+      if (!res.ok) {
+        setStatus({ kind: 'err', text: data.error || 'Signature verification failed' });
+        return;
+      }
+      setSigReport(data);
+    } finally {
+      setVerifyingSig(false);
+    }
+  };
+
+  const signSkillNow = async (skill: CatalogSkill) => {
+    setSigningSkill(true);
+    setStatus(null);
+    try {
+      const res = await fetch(`/api/v1/skills/${encodeURIComponent(skill.name)}/sign`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ version: skill.latestVersion }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatus({ kind: 'err', text: data.error || 'Signing failed (sign in as publisher)' });
+        return;
+      }
+      setStatus({ kind: 'ok', text: `Signed ${skill.name}:${skill.latestVersion} via OCI 1.1 Referrer` });
+      await refresh();
+      setSelected({
+        ...skill,
+        signatureDigest: data.signatureDigest,
+        signedBy: data.signedBy,
+        signedAt: data.signedAt,
+      });
+      await verifySkillSignature(skill.name);
+    } finally {
+      setSigningSkill(false);
+    }
+  };
+
+  const publishPluginBundle = async () => {
+    if (!pluginName.trim() || !pluginDesc.trim() || pluginSkills.length === 0) {
+      setStatus({ kind: 'err', text: 'Plugin slug, description, and at least one skill are required.' });
+      return;
+    }
+    setPublishingPlugin(true);
+    setStatus(null);
+    try {
+      const res = await fetch('/api/v1/plugins', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({
+          name: pluginName.trim().toLowerCase(),
+          title: pluginTitle.trim() || pluginName.trim(),
+          description: pluginDesc.trim(),
+          skills: pluginSkills,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatus({ kind: 'err', text: data.error || 'Failed to publish plugin bundle' });
+        return;
+      }
+      setStatus({
+        kind: 'ok',
+        text: `Published & signed APS plugin.v1 bundle ${data.plugin.name}:${data.plugin.version}`,
+      });
+      setPluginName('');
+      setPluginTitle('');
+      setPluginDesc('');
+      setPluginSkills([]);
+      setShowPluginBuilder(false);
+      await refresh();
+    } finally {
+      setPublishingPlugin(false);
+    }
+  };
+
+  const verifyPluginSignature = async (name: string) => {
+    const res = await fetch(`/api/v1/plugins/${encodeURIComponent(name)}/verify`);
+    const data = await res.json();
+    if (res.ok) {
+      setPluginVerifyMap((prev) => ({ ...prev, [name]: data }));
+    } else {
+      setStatus({ kind: 'err', text: data.error || 'Plugin signature verification failed' });
     }
   };
 
@@ -520,6 +668,21 @@ export function App() {
               {!sidebarCollapsed && <span className="nav-count">{catalog.length}</span>}
             </button>
             <button
+              className={`nav-btn ${nav === 'plugins' ? 'active' : ''}`}
+              title="Plugin Bundles (APS plugin.v1)"
+              onClick={() => {
+                setNav('plugins');
+                setSelected(null);
+                setSelectedMcp(null);
+              }}
+            >
+              <span className="nav-btn-left">
+                <PluginsIcon />
+                {!sidebarCollapsed && <span>Plugin Bundles</span>}
+              </span>
+              {!sidebarCollapsed && <span className="nav-count">{plugins.length}</span>}
+            </button>
+            <button
               className={`nav-btn ${nav === 'drafts' ? 'active' : ''}`}
               title="My Drafts & Editor"
               onClick={() => {
@@ -607,9 +770,16 @@ export function App() {
                   <div className="kpi-sub">{me ? `Signed in as ${me.username}` : 'Sign in with SSO to view'}</div>
                 </div>
                 <div className="kpi">
-                  <div className="kpi-label">MCP Custom Overlays</div>
-                  <div className="kpi-value">{mcpCatalog.filter((m) => m.hasOverride).length}</div>
-                  <div className="kpi-sub">Edited metadata saved in hub</div>
+                  <div className="kpi-label">Plugin Bundles</div>
+                  <div className="kpi-value">{plugins.length}</div>
+                  <div className="kpi-sub">Multi-skill APS plugin.v1 packs</div>
+                </div>
+                <div className="kpi">
+                  <div className="kpi-label">Signed Skills</div>
+                  <div className="kpi-value">{catalog.filter((s) => s.signatureDigest).length} / {catalog.length}</div>
+                  <div className="kpi-sub" title={info?.signingKeyId || ''}>
+                    Ed25519 · OCI 1.1 Referrers
+                  </div>
                 </div>
               </div>
 
@@ -711,7 +881,10 @@ export function App() {
                             {s.name} · v{s.latestVersion} ({s.versionCount} rev)
                           </div>
                         </div>
-                        <span className="pill accent">{s.origin}</span>
+                        <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                          {s.signatureDigest && <span className="pill ok">✓ Signed</span>}
+                          <span className="pill accent">{s.origin}</span>
+                        </div>
                       </div>
                       <div className="card-body">
                         <p className="desc">{s.description}</p>
@@ -733,6 +906,167 @@ export function App() {
                 </div>
               )}
             </>
+          )}
+
+          {nav === 'plugins' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div className="page-search-row">
+                <div className="page-search-wrap">
+                  <input
+                    placeholder="Search plugin bundles by name, title, description, or bundled skill..."
+                    value={pluginQuery}
+                    onChange={(e) => setPluginQuery(e.target.value)}
+                  />
+                </div>
+                <span className="pill">{plugins.length} bundles</span>
+                {me?.canPublish && (
+                  <button className="btn" onClick={() => setShowPluginBuilder((v) => !v)}>
+                    {showPluginBuilder ? 'Close Builder' : '+ New Plugin Bundle'}
+                  </button>
+                )}
+              </div>
+
+              {showPluginBuilder && me?.canPublish && (
+                <section className="card">
+                  <div className="card-head">
+                    <h3 className="card-title">Create Multi-Skill APS Plugin Bundle (plugin.v1)</h3>
+                    <span className="pill accent">application/vnd.agentpackage.plugin.v1</span>
+                  </div>
+                  <div className="card-body">
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                      <input
+                        className="input mono"
+                        placeholder="Bundle slug (e.g. ops-toolkit)"
+                        value={pluginName}
+                        onChange={(e) => setPluginName(e.target.value)}
+                      />
+                      <input
+                        className="input"
+                        placeholder="Display title (e.g. Operations Toolkit)"
+                        value={pluginTitle}
+                        onChange={(e) => setPluginTitle(e.target.value)}
+                      />
+                    </div>
+                    <input
+                      className="input"
+                      placeholder="Short description of this multi-skill plugin bundle"
+                      value={pluginDesc}
+                      onChange={(e) => setPluginDesc(e.target.value)}
+                    />
+                    <div>
+                      <div className="nav-section-label" style={{ paddingLeft: 0 }}>
+                        Select Published Skills to Bundle ({pluginSkills.length} selected)
+                      </div>
+                      <div className="chips" style={{ marginTop: 6 }}>
+                        {catalog.map((s) => {
+                          const active = pluginSkills.includes(s.name);
+                          return (
+                            <button
+                              key={s.name}
+                              type="button"
+                              className={`filter-pill mono ${active ? 'active' : ''}`}
+                              onClick={() =>
+                                setPluginSkills((prev) =>
+                                  prev.includes(s.name) ? prev.filter((x) => x !== s.name) : [...prev, s.name]
+                                )
+                              }
+                            >
+                              {active ? '✓ ' : '+ '}
+                              {s.name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                      <button className="btn secondary" onClick={() => setShowPluginBuilder(false)}>
+                        Cancel
+                      </button>
+                      <button className="btn" disabled={publishingPlugin} onClick={() => void publishPluginBundle()}>
+                        {publishingPlugin ? 'Building & Signing...' : 'Build, Sign & Push plugin.v1'}
+                      </button>
+                    </div>
+                  </div>
+                </section>
+              )}
+
+              {plugins.length === 0 ? (
+                <div className="banner">
+                  No multi-skill plugin bundles published yet.
+                  {me?.canPublish
+                    ? ' Click "+ New Plugin Bundle" to package related skills into a single signed APS plugin.v1 OCI artifact.'
+                    : ' Sign in as a publisher to create multi-skill plugin.v1 bundles.'}
+                </div>
+              ) : (
+                <div className="skill-grid">
+                  {plugins
+                    .filter((p) => {
+                      const q = pluginQuery.trim().toLowerCase();
+                      if (!q) return true;
+                      return `${p.name} ${p.title} ${p.description} ${p.skills.join(' ')} ${p.mcpServers.join(' ')}`
+                        .toLowerCase()
+                        .includes(q);
+                    })
+                    .map((p) => {
+                      const vRep = pluginVerifyMap[p.name];
+                      return (
+                        <article className="card" key={p.name}>
+                          <div className="card-head">
+                            <div style={{ minWidth: 0 }}>
+                              <h3 className="card-title">{p.title}</h3>
+                              <div className="card-slug mono">
+                                {p.name} · v{p.version} · {p.skills.length} skills
+                              </div>
+                            </div>
+                            <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                              {p.signatureDigest && <span className="pill ok">✓ Signed</span>}
+                              <span className="pill accent">plugin.v1</span>
+                            </div>
+                          </div>
+                          <div className="card-body">
+                            <p className="desc">{p.description}</p>
+                            <div className="chips">
+                              {p.skills.map((sk) => (
+                                <span className="chip mono" key={sk}>
+                                  {sk}
+                                </span>
+                              ))}
+                              {p.mcpServers.map((m) => (
+                                <span className="chip mcp mono" key={m}>
+                                  mcp:{m.split('/').pop()}
+                                </span>
+                              ))}
+                            </div>
+                            {vRep && (
+                              <div className={`banner ${vRep.verified ? 'ok' : 'warn'}`} style={{ margin: 0, fontSize: 12 }}>
+                                {vRep.verified
+                                  ? `✓ Cryptographically verified (Ed25519 DSSE · signer: ${vRep.signatures[0]?.signer || 'hub'})`
+                                  : `No valid signature referrer found (${vRep.referrerCount} referrers checked)`}
+                              </div>
+                            )}
+                            <div style={{ display: 'flex', gap: 8, marginTop: 'auto', flexWrap: 'wrap' }}>
+                              <button
+                                className="btn secondary"
+                                onClick={() =>
+                                  copyText(
+                                    `plug-${p.name}`,
+                                    `claude plugin install ${p.name}@${info?.marketplaceName || 'agentgear'}`
+                                  )
+                                }
+                              >
+                                {copiedKey === `plug-${p.name}` ? 'Copied ✓' : 'Copy Claude Install'}
+                              </button>
+                              <button className="btn secondary" onClick={() => void verifyPluginSignature(p.name)}>
+                                Verify Signature
+                              </button>
+                            </div>
+                          </div>
+                        </article>
+                      );
+                    })}
+                </div>
+              )}
+            </div>
           )}
 
           {nav === 'mcp' && (
@@ -1234,6 +1568,69 @@ export function App() {
                     #{t}
                   </span>
                 ))}
+              </div>
+
+              <div>
+                <div className="nav-section-label" style={{ paddingLeft: 0 }}>
+                  Supply-Chain Signature (APS §13 · OCI 1.1 Referrers)
+                </div>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    flexWrap: 'wrap',
+                    padding: '10px 12px',
+                    background: 'var(--ag-card-head)',
+                    border: '1px solid var(--ag-line)',
+                    borderRadius: 'var(--ag-radius-sm)',
+                  }}
+                >
+                  <div style={{ fontSize: 12.5, color: 'var(--ag-ink-2)' }}>
+                    {selected.signatureDigest ? (
+                      <>
+                        <span className="pill ok" style={{ marginRight: 8 }}>✓ Signed</span>
+                        by <strong>{selected.signedBy || 'hub'}</strong>
+                      </>
+                    ) : (
+                      <span style={{ color: 'var(--ag-ink-3)' }}>Unsigned legacy release</span>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button
+                      className="btn secondary"
+                      style={{ padding: '4px 10px', fontSize: 12 }}
+                      disabled={verifyingSig}
+                      onClick={() => void verifySkillSignature(selected.name)}
+                    >
+                      {verifyingSig ? 'Verifying...' : 'Verify OCI Signature'}
+                    </button>
+                    {me?.canPublish && !selected.signatureDigest && (
+                      <button
+                        className="btn"
+                        style={{ padding: '4px 10px', fontSize: 12 }}
+                        disabled={signingSkill}
+                        onClick={() => void signSkillNow(selected)}
+                      >
+                        {signingSkill ? 'Signing...' : 'Sign Now'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {sigReport && (
+                  <div className={`banner ${sigReport.verified ? 'ok' : 'warn'}`} style={{ marginTop: 8, fontSize: 12 }}>
+                    {sigReport.verified ? (
+                      <>
+                        ✓ Verified Ed25519 DSSE attestation via OCI 1.1 Referrer · signer:{' '}
+                        <strong>{sigReport.signatures.find((s) => s.verified)?.signer}</strong> · key:{' '}
+                        <span className="mono">{sigReport.signatures.find((s) => s.verified)?.keyId?.slice(0, 19)}…</span>
+                      </>
+                    ) : (
+                      <>No valid signature referrer found in OCI registry ({sigReport.referrerCount} referrers checked).</>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div>

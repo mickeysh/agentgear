@@ -37,6 +37,10 @@ export interface AgentGearConfig {
   marketplaceOwner: string;
   /** Optional local directory or git repo path for mirroring native IDE marketplaces. */
   marketplaceMirrorDir?: string;
+  /** Optional Ed25519/ECDSA PEM private key for APS §13 signing (auto-generated in DATA_DIR if omitted). */
+  signingPrivateKeyPem?: string;
+  /** Optional extra trusted public key PEMs for signature verification (comma or newline separated). */
+  trustedPublicKeysPem: string[];
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AgentGearConfig {
@@ -85,5 +89,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AgentGearConfi
     marketplaceOwner: env.MARKETPLACE_OWNER || 'Platform Engineering',
     mcpRegistryUrl: env.MCP_REGISTRY_URL ? env.MCP_REGISTRY_URL.replace(/\/+$/, '') : undefined,
     marketplaceMirrorDir: env.MARKETPLACE_MIRROR_DIR || undefined,
+    signingPrivateKeyPem: env.SIGNING_PRIVATE_KEY ? env.SIGNING_PRIVATE_KEY.replace(/\\n/g, '\n') : undefined,
+    trustedPublicKeysPem: env.TRUSTED_PUBLIC_KEYS
+      ? env.TRUSTED_PUBLIC_KEYS.replace(/\\n/g, '\n')
+          .split(/(?=-----BEGIN PUBLIC KEY-----)/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [],
   };
 }
