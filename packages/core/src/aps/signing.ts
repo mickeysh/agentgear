@@ -14,10 +14,12 @@ import {
 } from './types.js';
 
 export const APS_SIGNATURE_ARTIFACT_TYPE = 'application/vnd.agentpackage.signature.v1' as const;
+export const APS_EVAL_ARTIFACT_TYPE = 'application/vnd.agentpackage.eval.v1' as const;
 export const OCI_EMPTY_CONFIG_MEDIA_TYPE = 'application/vnd.oci.empty.v1+json' as const;
 export const DSSE_ENVELOPE_MEDIA_TYPE = 'application/vnd.dsse.envelope.v1+json' as const;
 export const APS_APPROVAL_PAYLOAD_TYPE = 'application/vnd.in-toto+json' as const;
 export const APS_APPROVAL_PREDICATE_TYPE = 'https://agent-package.dev/attestation/approval/v1' as const;
+export const APS_EVAL_PREDICATE_TYPE = 'https://agent-package.dev/attestation/eval/v1' as const;
 
 export interface SigningKeyPair {
   privateKeyPem: string;
@@ -204,6 +206,95 @@ export function buildSignedReferrer(input: SignArtifactInput): BuiltSignatureRef
     },
   };
 
+  const manifestBytes = Buffer.from(JSON.stringify(referrerManifest, null, 2) + '\n', 'utf8');
+  const manifestDigest = sha256Digest(manifestBytes);
+
+  return {
+    manifestBytes,
+    manifestDigest,
+    configBytes,
+    configDigest,
+    envelopeBytes,
+    envelopeDigest,
+    keyId,
+    signer: input.signer,
+    approvedAt,
+  };
+}
+
+export interface EvalReferrerInput {
+  subjectDigest: string;
+  subjectSize: number;
+  payloadId: string;
+  category: string;
+  provider: string;
+  benchmark: string;
+  score?: number;
+  passed: boolean;
+  summary?: string;
+  privateKeyPem: string;
+  signer: string;
+  issuer?: string;
+}
+
+/** Build a signed APS §13 Evaluation Attestation OCI 1.1 Referrer (DSSE v1). */
+export function buildEvalReferrer(input: EvalReferrerInput): BuiltSignatureReferrer {
+  if (!/^sha256:[0-9a-f]{64}$/.test(input.subjectDigest)) {
+    throw new Error(`Invalid subject digest: "${input.subjectDigest}"`);
+  }
+  const shaHex = input.subjectDigest.slice('sha256:'.length);
+  const publicKeyPem = derivePublicKeyPem(input.privateKeyPem);
+  const keyId = computeKeyId(publicKeyPem);
+  const approvedAt = new Date().toISOString();
+
+  const statement = {
+    _type: 'https://in-toto.io/Statement/v1',
+    subject: [{ name: input.payloadId, digest: { sha256: shaHex } }],
+    predicateType: APS_EVAL_PREDICATE_TYPE,
+    predicate: {
+      category: input.category,
+      provider: input.provider,
+      benchmark: input.benchmark,
+      ...(input.score != null ? { score: input.score } : {}),
+      passed: input.passed,
+      ...(input.summary ? { summary: input.summary } : {}),
+      signer: input.signer,
+      ...(input.issuer ? { issuer: input.issuer } : {}),
+      evaluatedAt: approvedAt,
+    },
+  };
+
+  const payloadBytes = Buffer.from(JSON.stringify(statement), 'utf8');
+  const pae = dssePae(APS_APPROVAL_PAYLOAD_TYPE, payloadBytes);
+  const privateKeyObj = crypto.createPrivateKey(input.privateKeyPem);
+  const algorithm =
+    privateKeyObj.asymmetricKeyType === 'ed25519' || privateKeyObj.asymmetricKeyType === 'ed448' ? null : 'sha256';
+  const sigBytes = crypto.sign(algorithm, pae, privateKeyObj);
+
+  const envelope: DsseEnvelope = {
+    payloadType: APS_APPROVAL_PAYLOAD_TYPE,
+    payload: payloadBytes.toString('base64'),
+    signatures: [{ keyid: keyId, sig: sigBytes.toString('base64') }],
+  };
+  const envelopeBytes = Buffer.from(JSON.stringify(envelope), 'utf8');
+  const envelopeDigest = sha256Digest(envelopeBytes);
+  const configBytes = Buffer.from('{}', 'utf8');
+  const configDigest = sha256Digest(configBytes);
+
+  const referrerManifest = {
+    schemaVersion: 2,
+    mediaType: OCI_IMAGE_MANIFEST_MEDIA_TYPE,
+    artifactType: APS_EVAL_ARTIFACT_TYPE,
+    config: { mediaType: OCI_EMPTY_CONFIG_MEDIA_TYPE, digest: configDigest, size: configBytes.length },
+    layers: [{ mediaType: DSSE_ENVELOPE_MEDIA_TYPE, digest: envelopeDigest, size: envelopeBytes.length }],
+    subject: { mediaType: OCI_IMAGE_MANIFEST_MEDIA_TYPE, digest: input.subjectDigest, size: input.subjectSize },
+    annotations: {
+      'org.opencontainers.image.created': approvedAt,
+      'io.agentgear.eval.provider': input.provider,
+      'io.agentgear.eval.benchmark': input.benchmark,
+      'io.agentgear.eval.passed': String(input.passed),
+    },
+  };
   const manifestBytes = Buffer.from(JSON.stringify(referrerManifest, null, 2) + '\n', 'utf8');
   const manifestDigest = sha256Digest(manifestBytes);
 

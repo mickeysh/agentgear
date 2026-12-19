@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AgentsView,
+  DependencyGraphView,
+  SkillEvalsSection,
+  type DependencyGraphData,
+  type EvalRecordItem,
+  type RegisteredAgent,
+} from './EcosystemViews';
+import {
   ActivityView,
   ApprovalsView,
   SettingsView,
@@ -169,6 +177,18 @@ const PluginsIcon = () => (
   </svg>
 );
 
+const AgentsIcon = () => (
+  <svg className="nav-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d="M12 2a2 2 0 0 1 2 2v1h3a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3h3V4a2 2 0 0 1 2-2ZM9 11a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Zm6 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Zm-5 5.5v1.5h4v-1.5h-4Z" />
+  </svg>
+);
+
+const GraphIcon = () => (
+  <svg className="nav-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d="M6 3a3 3 0 1 0 2.83 4H15.17A3 3 0 1 0 18 5a2.99 2.99 0 0 0-2.83 2H8.83A3 3 0 0 0 6 3Zm0 12a3 3 0 1 0 2.83 4h6.34a3 3 0 1 0 0-2H8.83A3 3 0 0 0 6 15Zm12-6a3 3 0 0 0-2.83 2H8.83a3 3 0 0 0 0 2h6.34A3 3 0 1 0 18 9Z" />
+  </svg>
+);
+
 const ApprovalsIcon = () => (
   <svg className="nav-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
     <path d="M9 12.75 6.75 10.5l-1.5 1.5L9 15.75l9.75-9.75-1.5-1.5L9 12.75ZM4 3a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1v-8h-2v7H5V5h10V3H4Z" />
@@ -200,7 +220,7 @@ const SidebarToggleIcon = () => (
 );
 
 export function App() {
-  const [nav, setNav] = useState<'home' | 'catalog' | 'plugins' | 'mcp' | 'drafts' | 'approvals' | 'activity' | 'settings' | 'connect'>('home');
+  const [nav, setNav] = useState<'home' | 'catalog' | 'plugins' | 'agents' | 'graph' | 'mcp' | 'drafts' | 'approvals' | 'activity' | 'settings' | 'connect'>('home');
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => localStorage.getItem('ag_nav_collapsed') === '1');
   const [theme, setTheme] = useState<'dark' | 'light'>(() =>
     localStorage.getItem('ag_theme') === 'light' ? 'light' : 'dark'
@@ -232,6 +252,17 @@ export function App() {
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [promotions, setPromotions] = useState<PromotionRequest[]>([]);
   const [settingsPayload, setSettingsPayload] = useState<SettingsPayload | null>(null);
+  const [agents, setAgents] = useState<RegisteredAgent[]>([]);
+  const [depGraph, setDepGraph] = useState<DependencyGraphData | null>(null);
+  const [selectedEvals, setSelectedEvals] = useState<EvalRecordItem[]>([]);
+  const [showAgentDrawer, setShowAgentDrawer] = useState(false);
+  const [agentImportUrl, setAgentImportUrl] = useState('');
+  const [agentName, setAgentName] = useState('');
+  const [agentUrl, setAgentUrl] = useState('');
+  const [agentDesc, setAgentDesc] = useState('');
+  const [agentSkills, setAgentSkills] = useState<string[]>([]);
+  const [agentMcps, setAgentMcps] = useState<string[]>([]);
+  const [savingAgent, setSavingAgent] = useState(false);
 
   // Skill Inspector, Diff & APS §13 Verification state
   const [selected, setSelected] = useState<CatalogSkill | null>(null);
@@ -301,7 +332,7 @@ export function App() {
   const refresh = async (token = bearerToken) => {
     try {
       const hdrs = authHeaders(token);
-      const [infoRes, catRes, plugRes, mcpRes, meRes, draftRes, anaRes, auditRes, promoRes, setRes] = await Promise.all([
+      const [infoRes, catRes, plugRes, mcpRes, meRes, draftRes, anaRes, auditRes, promoRes, setRes, agRes, grRes] = await Promise.all([
         fetch('/api/v1/info').then((r) => (r.ok ? r.json() : null)),
         fetch('/api/v1/catalog').then((r) => (r.ok ? r.json() : { skills: [] })),
         fetch('/api/v1/plugins').then((r) => (r.ok ? r.json() : { plugins: [] })),
@@ -312,6 +343,8 @@ export function App() {
         fetch('/api/v1/audit?limit=100', { headers: hdrs }).then((r) => (r.ok ? r.json() : { logs: [] })),
         fetch('/api/v1/promotions', { headers: hdrs }).then((r) => (r.ok ? r.json() : { requests: [] })),
         fetch('/api/v1/settings', { headers: hdrs }).then((r) => (r.ok ? r.json() : null)),
+        fetch('/api/v1/agents', { headers: hdrs }).then((r) => (r.ok ? r.json() : { agents: [] })),
+        fetch('/api/v1/graph', { headers: hdrs }).then((r) => (r.ok ? r.json() : null)),
       ]);
       if (infoRes) setInfo(infoRes);
       setCatalog(catRes.skills || []);
@@ -323,6 +356,8 @@ export function App() {
       setAuditLogs(auditRes.logs || []);
       setPromotions(promoRes.requests || []);
       if (setRes) setSettingsPayload(setRes);
+      setAgents(agRes.agents || []);
+      if (grRes) setDepGraph(grRes);
     } catch (err) {
       setStatus({ kind: 'err', text: `Failed to load catalog: ${(err as Error).message}` });
     }
@@ -345,13 +380,15 @@ export function App() {
     setDiffBaseContent('');
     setDiffTargetContent('');
     try {
-      const [fileRes, verRes] = await Promise.all([
+      const [fileRes, verRes, evalRes] = await Promise.all([
         fetch(`/api/v1/skills/${encodeURIComponent(skill.name)}/files/SKILL.md`).then((r) => (r.ok ? r.json() : null)),
         fetch(`/api/v1/skills/${encodeURIComponent(skill.name)}/versions`).then((r) => (r.ok ? r.json() : null)),
+        fetch(`/api/v1/skills/${encodeURIComponent(skill.name)}/evals`).then((r) => (r.ok ? r.json() : { evals: [] })),
       ]);
       setSelectedMd(fileRes?.content || '(Unable to load SKILL.md)');
       setSelectedFiles(fileRes?.files || ['SKILL.md']);
       setSelectedVersions(verRes?.versions || []);
+      setSelectedEvals(evalRes?.evals || []);
     } finally {
       setLoadingDetail(false);
     }
@@ -730,6 +767,90 @@ export function App() {
     await refresh();
   };
 
+  const registerAgentSubmit = async () => {
+    setSavingAgent(true);
+    setStatus(null);
+    try {
+      const res = await fetch('/api/v1/agents', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({
+          importUrl: agentImportUrl.trim() || undefined,
+          name: agentName.trim() || undefined,
+          url: agentUrl.trim() || undefined,
+          description: agentDesc.trim() || undefined,
+          skills: agentSkills,
+          mcpServers: agentMcps,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatus({ kind: 'err', text: data.error || 'Failed to register agent' });
+        return;
+      }
+      setStatus({ kind: 'ok', text: `Registered A2A agent "${data.agent.name}" (${data.agent.id})` });
+      setAgentImportUrl('');
+      setAgentName('');
+      setAgentUrl('');
+      setAgentDesc('');
+      setAgentSkills([]);
+      setAgentMcps([]);
+      setShowAgentDrawer(false);
+      await refresh();
+    } finally {
+      setSavingAgent(false);
+    }
+  };
+
+  const deleteAgentById = async (id: string) => {
+    const res = await fetch(`/api/v1/agents/${encodeURIComponent(id)}`, { method: 'DELETE', headers: authHeaders() });
+    if (res.ok) {
+      setStatus({ kind: 'ok', text: `Deleted agent "${id}"` });
+      await refresh();
+    }
+  };
+
+  const attachSkillEval = async (input: {
+    category: string;
+    provider: string;
+    benchmark: string;
+    score?: number;
+    passed: boolean;
+    summary?: string;
+  }) => {
+    if (!selected) return;
+    const res = await fetch(`/api/v1/skills/${encodeURIComponent(selected.name)}/evals`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ ...input, version: selected.latestVersion }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setStatus({ kind: 'err', text: data.error || 'Failed to attach evaluation' });
+      return;
+    }
+    setSelectedEvals((prev) => [data.eval, ...prev]);
+    setStatus({ kind: 'ok', text: `Attached & signed eval (${input.provider} · ${input.benchmark})` });
+  };
+
+  const deprecateSelectedSkill = async (skill: CatalogSkill) => {
+    const reason = window.prompt(`Reason for deprecating "${skill.name}" (hides from default catalog):`, '');
+    if (reason === null) return;
+    const res = await fetch(`/api/v1/skills/${encodeURIComponent(skill.name)}/deprecate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ reason }),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      setStatus({ kind: 'err', text: data.error || 'Deprecation failed' });
+      return;
+    }
+    setStatus({ kind: 'ok', text: `Deprecated "${skill.name}"` });
+    setSelected(null);
+    await refresh();
+  };
+
   const signOut = async () => {
     await fetch('/api/v1/auth/logout', { method: 'POST' });
     localStorage.removeItem('ag_token');
@@ -875,7 +996,7 @@ export function App() {
           <div className="nav-divider" />
 
           <div className="nav-group">
-            {!sidebarCollapsed && <div className="nav-section-label">MCP</div>}
+            {!sidebarCollapsed && <div className="nav-section-label">MCP &amp; Agents</div>}
             <button
               className={`nav-btn ${nav === 'mcp' ? 'active' : ''}`}
               title="MCP Catalog"
@@ -889,6 +1010,37 @@ export function App() {
                 {!sidebarCollapsed && <span>MCP Catalog</span>}
               </span>
               {!sidebarCollapsed && <span className="nav-count">{mcpCatalog.length}</span>}
+            </button>
+            <button
+              className={`nav-btn ${nav === 'agents' ? 'active' : ''}`}
+              title="A2A Agents"
+              onClick={() => {
+                setNav('agents');
+                setSelected(null);
+                setSelectedMcp(null);
+                setShowPluginBuilder(false);
+              }}
+            >
+              <span className="nav-btn-left">
+                <AgentsIcon />
+                {!sidebarCollapsed && <span>A2A Agents</span>}
+              </span>
+              {!sidebarCollapsed && <span className="nav-count">{agents.length}</span>}
+            </button>
+            <button
+              className={`nav-btn ${nav === 'graph' ? 'active' : ''}`}
+              title="Dependency Graph (BOM)"
+              onClick={() => {
+                setNav('graph');
+                setSelected(null);
+                setSelectedMcp(null);
+                setShowPluginBuilder(false);
+              }}
+            >
+              <span className="nav-btn-left">
+                <GraphIcon />
+                {!sidebarCollapsed && <span>Dependency Graph</span>}
+              </span>
             </button>
           </div>
 
@@ -1424,6 +1576,25 @@ export function App() {
             </div>
           )}
 
+          {nav === 'agents' && (
+            <AgentsView
+              agents={agents}
+              canPublish={Boolean(me?.canPublish)}
+              isAdmin={Boolean(me?.isAdmin)}
+              onOpenRegister={() => {
+                setSelected(null);
+                setSelectedMcp(null);
+                setShowPluginBuilder(false);
+                setShowAgentDrawer(true);
+              }}
+              onDelete={deleteAgentById}
+            />
+          )}
+
+          {nav === 'graph' && (
+            <DependencyGraphView graph={depGraph} onRefresh={() => void refresh()} />
+          )}
+
           {nav === 'approvals' && (
             <ApprovalsView
               requests={promotions}
@@ -1714,15 +1885,143 @@ export function App() {
           })()}
         </main>
 
-        {(selected || selectedMcp || showPluginBuilder) && (
+        {(selected || selectedMcp || showPluginBuilder || showAgentDrawer) && (
           <div
             className="drawer-backdrop"
             onClick={() => {
               setSelected(null);
               setSelectedMcp(null);
               setShowPluginBuilder(false);
+              setShowAgentDrawer(false);
             }}
           />
+        )}
+
+        {showAgentDrawer && me?.canPublish && (
+          <aside className="inspector">
+            <div className="inspector-head">
+              <div style={{ minWidth: 0 }}>
+                <h3 className="card-title">Register / Import A2A Agent</h3>
+                <div className="card-slug mono">/.well-known/agent-card.json</div>
+              </div>
+              <button className="btn secondary" onClick={() => setShowAgentDrawer(false)}>
+                ✕
+              </button>
+            </div>
+            <div className="inspector-body">
+              <div className="form-field">
+                <label className="nav-section-label" style={{ paddingLeft: 0 }}>
+                  Import from A2A AgentCard URL (optional)
+                </label>
+                <input
+                  className="input mono"
+                  placeholder="https://my-agent.example.com"
+                  value={agentImportUrl}
+                  onChange={(e) => setAgentImportUrl(e.target.value)}
+                />
+              </div>
+
+              <div className="form-field">
+                <label className="nav-section-label" style={{ paddingLeft: 0 }}>
+                  Agent Name
+                </label>
+                <input
+                  className="input"
+                  placeholder="e.g. Ops Assistant (auto-filled on import)"
+                  value={agentName}
+                  onChange={(e) => setAgentName(e.target.value)}
+                />
+              </div>
+
+              <div className="form-field">
+                <label className="nav-section-label" style={{ paddingLeft: 0 }}>
+                  Endpoint URL
+                </label>
+                <input
+                  className="input mono"
+                  placeholder="https://my-agent.example.com"
+                  value={agentUrl}
+                  onChange={(e) => setAgentUrl(e.target.value)}
+                />
+              </div>
+
+              <div className="form-field">
+                <label className="nav-section-label" style={{ paddingLeft: 0 }}>
+                  Description
+                </label>
+                <textarea
+                  className="textarea"
+                  style={{ minHeight: 72 }}
+                  placeholder="What does this agent do?"
+                  value={agentDesc}
+                  onChange={(e) => setAgentDesc(e.target.value)}
+                />
+              </div>
+
+              <div>
+                <div className="nav-section-label" style={{ paddingLeft: 0 }}>
+                  Link Consumed Skills ({agentSkills.length})
+                </div>
+                <div className="chips" style={{ marginTop: 6 }}>
+                  {catalog.map((s) => {
+                    const active = agentSkills.includes(s.name);
+                    return (
+                      <button
+                        key={s.name}
+                        type="button"
+                        className={`filter-pill mono ${active ? 'active' : ''}`}
+                        onClick={() =>
+                          setAgentSkills((prev) =>
+                            prev.includes(s.name) ? prev.filter((x) => x !== s.name) : [...prev, s.name]
+                          )
+                        }
+                      >
+                        {active ? '✓ ' : '+ '}
+                        {s.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {mcpCatalog.length > 0 && (
+                <div>
+                  <div className="nav-section-label" style={{ paddingLeft: 0 }}>
+                    Link Consumed MCP Servers ({agentMcps.length})
+                  </div>
+                  <div className="chips" style={{ marginTop: 6 }}>
+                    {mcpCatalog.map((m) => {
+                      const active = agentMcps.includes(m.name);
+                      return (
+                        <button
+                          key={m.name}
+                          type="button"
+                          className={`filter-pill mono ${active ? 'active' : ''}`}
+                          onClick={() =>
+                            setAgentMcps((prev) =>
+                              prev.includes(m.name) ? prev.filter((x) => x !== m.name) : [...prev, m.name]
+                            )
+                          }
+                        >
+                          {active ? '✓ ' : '+ '}
+                          {m.name.split('/').pop()}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 'auto', paddingTop: 12 }}>
+                <button className="btn secondary" onClick={() => setShowAgentDrawer(false)}>
+                  Cancel
+                </button>
+                <button className="btn" disabled={savingAgent} onClick={() => void registerAgentSubmit()}>
+                  {savingAgent ? 'Saving...' : 'Save Agent'}
+                </button>
+              </div>
+            </div>
+          </aside>
         )}
 
         {showPluginBuilder && me?.canPublish && (
@@ -1908,6 +2207,20 @@ export function App() {
                   </div>
                 )}
               </div>
+
+              <SkillEvalsSection
+                evals={selectedEvals}
+                canAttach={Boolean(me?.canPublish)}
+                onAttach={attachSkillEval}
+              />
+
+              {me?.isAdmin && (
+                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <button className="btn danger" onClick={() => void deprecateSelectedSkill(selected)}>
+                    Deprecate Skill
+                  </button>
+                </div>
+              )}
 
               <div>
                 <div className="nav-section-label" style={{ paddingLeft: 0 }}>

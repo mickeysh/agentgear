@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import {
   APS_PLUGIN_ARTIFACT_TYPE,
   APS_SKILL_ARTIFACT_TYPE,
+  buildEvalReferrer,
   buildPluginArtifact,
   buildSignedReferrer,
   buildSkillArtifact,
@@ -33,11 +34,14 @@ import type {
   AuditLogEntry,
   CallerRole,
   CatalogEntry,
+  DependencyGraph,
   DraftSkillRecord,
+  EvalRecord,
   HubRuntimeSettings,
   PromotionRequestRecord,
   PublishedPluginBundle,
   PublishedSkillRelease,
+  RegisteredAgentRecord,
   StorageProvider,
   StoredFileEntry,
   StoredServiceToken,
@@ -374,8 +378,263 @@ export class AgentGearHubService {
     return { signed, failed, total: catalog.length };
   }
 
-  listCatalog(opts?: { query?: string; tag?: string }): CatalogEntry[] {
+  listCatalog(opts?: { query?: string; tag?: string; includeDeprecated?: boolean }): CatalogEntry[] {
     return this.storage.listCatalog(opts);
+  }
+
+  deprecateSkill(opts: { name: string; version?: string; deprecated: boolean; actor: string; actorRole: string; reason?: string }): number {
+    const count = this.storage.setReleaseDeprecated(opts.name, opts.deprecated, opts.version);
+    if (count > 0) {
+      this.storage.recordAudit({
+        actor: opts.actor,
+        actorRole: opts.actorRole,
+        action: opts.deprecated ? 'skill.deprecated' : 'skill.restored',
+        targetType: 'skill',
+        targetId: opts.version ? `${opts.name}:${opts.version}` : opts.name,
+        details: opts.reason ? { reason: opts.reason } : undefined,
+      });
+    }
+    return count;
+  }
+
+  // ---- A2A AgentCard Registry ----
+
+  listAgents(opts?: { query?: string }): RegisteredAgentRecord[] {
+    return this.storage.listAgents(opts);
+  }
+
+  getAgent(id: string): RegisteredAgentRecord | null {
+    return this.storage.getAgent(id);
+  }
+
+  async registerAgent(input: {
+    id?: string;
+    name?: string;
+    version?: string;
+    description?: string;
+    url?: string;
+    importUrl?: string;
+    skills?: string[];
+    mcpServers?: string[];
+    tags?: string[];
+    owner?: string;
+    registeredBy: string;
+    actorRole: string;
+  }): Promise<RegisteredAgentRecord> {
+    let card: Record<string, unknown> = {};
+    if (input.importUrl) {
+      let target = input.importUrl.trim();
+      if (!target.endsWith('.json')) {
+        target = `${target.replace(/\/+$/, '')}/.well-known/agent-card.json`;
+      }
+      const res = await fetch(target, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(10_000) });
+      if (!res.ok) {
+        throw new Error(`Failed to fetch A2A AgentCard from ${target} (${res.status})`);
+      }
+      card = (await res.json()) as Record<string, unknown>;
+    }
+
+    const name = (input.name?.trim() || String(card.name || '')).trim();
+    const url = (input.url?.trim() || String(card.url || input.importUrl || '')).trim();
+    if (!name || !url) {
+      throw new Error('Agent name and url are required (or provide a valid A2A AgentCard importUrl)');
+    }
+
+    const slug = (
+      input.id?.trim() ||
+      name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+    ).slice(0, 64);
+    const version = (input.version?.trim() || String(card.version || '1.0.0')).trim();
+    const description = (input.description?.trim() || String(card.description || '')).trim();
+
+    // Extract skill IDs from A2A AgentCard skills[] if not explicitly provided
+    const cardSkills = Array.isArray(card.skills)
+      ? (card.skills as Array<{ id?: string; name?: string }>)
+          .map((s) => String(s?.id || s?.name || '').trim().toLowerCase())
+          .filter(Boolean)
+      : [];
+    const skills = [...new Set([...(input.skills || []), ...cardSkills])];
+
+    const finalCard: Record<string, unknown> = {
+      ...card,
+      name,
+      version,
+      description,
+      url,
+      skills: Array.isArray(card.skills)
+        ? card.skills
+        : skills.map((id) => ({ id, name: id })),
+    };
+
+    const saved = this.storage.upsertAgent({
+      id: slug,
+      name,
+      version,
+      description,
+      url,
+      agentCard: finalCard,
+      skills,
+      mcpServers: [...new Set((input.mcpServers || []).map((m) => m.trim()).filter(Boolean))],
+      tags: [...new Set((input.tags || []).map((t) => t.trim().toLowerCase()).filter(Boolean))],
+      status: 'active',
+      owner: input.owner?.trim() || undefined,
+      registeredBy: input.registeredBy,
+    });
+
+    this.storage.recordAudit({
+      actor: input.registeredBy,
+      actorRole: input.actorRole,
+      action: 'agent.registered',
+      targetType: 'agent',
+      targetId: saved.id,
+      details: { url: saved.url, imported: Boolean(input.importUrl) },
+    });
+
+    return saved;
+  }
+
+  deleteAgent(id: string, actor: string, actorRole: string): boolean {
+    const ok = this.storage.deleteAgent(id);
+    if (ok) {
+      this.storage.recordAudit({
+        actor,
+        actorRole,
+        action: 'agent.deleted',
+        targetType: 'agent',
+        targetId: id,
+      });
+    }
+    return ok;
+  }
+
+  // ---- External Evaluation Attestations (APS §13) ----
+
+  listSkillEvals(name: string): EvalRecord[] {
+    return this.storage.listEvals('skill', name);
+  }
+
+  async attachSkillEval(input: {
+    name: string;
+    version?: string;
+    category: string;
+    provider: string;
+    benchmark: string;
+    score?: number;
+    passed: boolean;
+    summary?: string;
+    submittedBy: string;
+    actorRole: string;
+  }): Promise<EvalRecord> {
+    const release = this.storage.getRelease(input.name, input.version);
+    if (!release) {
+      throw new Error(`Published skill "${input.name}" not found`);
+    }
+
+    let referrerDigest: string | undefined;
+    try {
+      const pulled = await this.oci.pullSkillArtifact(release.ociRef);
+      const manifestLen = Buffer.byteLength(JSON.stringify(pulled.verified.manifest, null, 2) + '\n', 'utf8');
+      const ref = buildEvalReferrer({
+        subjectDigest: release.digest,
+        subjectSize: manifestLen,
+        payloadId: release.name,
+        category: input.category,
+        provider: input.provider,
+        benchmark: input.benchmark,
+        score: input.score,
+        passed: input.passed,
+        summary: input.summary,
+        privateKeyPem: this.signingPrivateKeyPem,
+        signer: input.submittedBy,
+        issuer: this.cfg.publicUrl,
+      });
+      const pushed = await this.oci.pushSignatureReferrer(release.ociRef, ref);
+      referrerDigest = pushed.referrerDigest;
+    } catch (err) {
+      console.warn(`[agentgear] Eval OCI referrer skipped for ${release.name}:`, err instanceof Error ? err.message : err);
+    }
+
+    const record = this.storage.recordEval({
+      targetType: 'skill',
+      targetName: release.name,
+      targetVersion: release.version,
+      category: input.category,
+      provider: input.provider,
+      benchmark: input.benchmark,
+      score: input.score,
+      passed: input.passed,
+      summary: input.summary,
+      referrerDigest,
+      submittedBy: input.submittedBy,
+    });
+
+    this.storage.recordAudit({
+      actor: input.submittedBy,
+      actorRole: input.actorRole,
+      action: 'eval.attached',
+      targetType: 'skill',
+      targetId: `${release.name}:${release.version}`,
+      details: { provider: record.provider, benchmark: record.benchmark, passed: record.passed, score: record.score },
+    });
+
+    return record;
+  }
+
+  // ---- Resolved Dependency / BOM Graph (Agent -> Plugin -> Skill -> MCP) ----
+
+  buildDependencyGraph(mcpServersCatalog: readonly { name: string; title: string }[] = []): DependencyGraph {
+    const nodes: DependencyGraph['nodes'] = [];
+    const edges: DependencyGraph['edges'] = [];
+    const seenNodes = new Set<string>();
+
+    const addNode = (id: string, kind: 'agent' | 'plugin' | 'skill' | 'mcp', label: string, sub?: string) => {
+      if (seenNodes.has(id)) return;
+      seenNodes.add(id);
+      nodes.push({ id, kind, label, ...(sub ? { sub } : {}) });
+    };
+
+    const mcpTitles = new Map(mcpServersCatalog.map((m) => [m.name, m.title]));
+    for (const m of mcpServersCatalog) {
+      addNode(`mcp:${m.name}`, 'mcp', m.title, m.name.split('/').pop());
+    }
+
+    const skills = this.storage.listCatalog();
+    for (const s of skills) {
+      addNode(`skill:${s.name}`, 'skill', s.title, `v${s.latestVersion}`);
+      for (const m of s.mcpServers) {
+        addNode(`mcp:${m}`, 'mcp', mcpTitles.get(m) || m.split('/').pop() || m, m);
+        edges.push({ from: `skill:${s.name}`, to: `mcp:${m}`, relation: 'requires_mcp' });
+      }
+    }
+
+    const plugins = this.storage.listPlugins();
+    for (const p of plugins) {
+      addNode(`plugin:${p.name}`, 'plugin', p.title, `v${p.version}`);
+      for (const sk of p.skills) {
+        if (seenNodes.has(`skill:${sk}`)) {
+          edges.push({ from: `plugin:${p.name}`, to: `skill:${sk}`, relation: 'bundles_skill' });
+        }
+      }
+    }
+
+    const agents = this.storage.listAgents();
+    for (const a of agents) {
+      addNode(`agent:${a.id}`, 'agent', a.name, `v${a.version}`);
+      for (const sk of a.skills) {
+        if (seenNodes.has(`skill:${sk}`)) {
+          edges.push({ from: `agent:${a.id}`, to: `skill:${sk}`, relation: 'uses_skill' });
+        }
+      }
+      for (const m of a.mcpServers) {
+        addNode(`mcp:${m}`, 'mcp', mcpTitles.get(m) || m.split('/').pop() || m, m);
+        edges.push({ from: `agent:${a.id}`, to: `mcp:${m}`, relation: 'requires_mcp' });
+      }
+    }
+
+    return { nodes, edges };
   }
 
   listVersions(name: string): PublishedSkillRelease[] {

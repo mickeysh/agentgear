@@ -199,6 +199,27 @@ export function createRequestHandler(deps: {
           sendJson(res, 200, { plugins: hub.listPlugins({ query }) });
           return;
         }
+        if (path === '/api/v1/agents') {
+          const query = url.searchParams.get('q') || undefined;
+          sendJson(res, 200, { agents: hub.listAgents({ query }) });
+          return;
+        }
+        const cardMatch = path.match(/^\/api\/v1\/agents\/([a-z0-9-]+)\/agent-card\.json$/);
+        if (cardMatch) {
+          const ag = hub.getAgent(cardMatch[1]);
+          sendJson(res, ag ? 200 : 404, ag ? ag.agentCard : { error: 'Agent not found' });
+          return;
+        }
+        const evalsMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/evals$/);
+        if (evalsMatch) {
+          sendJson(res, 200, { evals: hub.listSkillEvals(evalsMatch[1]) });
+          return;
+        }
+        if (path === '/api/v1/graph') {
+          const mcpRes = await listMcpCatalog({ registryUrl: hub.cfg.mcpRegistryUrl, storage: hub.storage }).catch(() => ({ servers: [] }));
+          sendJson(res, 200, hub.buildDependencyGraph(mcpRes.servers));
+          return;
+        }
         const verifySkillMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/verify$/);
         if (verifySkillMatch) {
           const version = url.searchParams.get('version') || undefined;
@@ -657,6 +678,116 @@ export function createRequestHandler(deps: {
             reviewNote: typeof body.reviewNote === 'string' ? body.reviewNote : undefined,
           });
           sendJson(res, 200, { request: updated });
+          return;
+        }
+
+        if (method === 'GET' && path === '/api/v1/agents') {
+          const query = url.searchParams.get('q') || undefined;
+          sendJson(res, 200, { agents: hub.listAgents({ query }) });
+          return;
+        }
+
+        if (method === 'POST' && path === '/api/v1/agents') {
+          if (!caller.canPublish) {
+            sendJson(res, 403, { error: 'Registering agents requires operator or admin role' });
+            return;
+          }
+          const body = await readJsonBody(req);
+          const agent = await hub.registerAgent({
+            id: typeof body.id === 'string' ? body.id : undefined,
+            name: typeof body.name === 'string' ? body.name : undefined,
+            version: typeof body.version === 'string' ? body.version : undefined,
+            description: typeof body.description === 'string' ? body.description : undefined,
+            url: typeof body.url === 'string' ? body.url : undefined,
+            importUrl: typeof body.importUrl === 'string' ? body.importUrl : undefined,
+            skills: Array.isArray(body.skills) ? body.skills.map(String) : undefined,
+            mcpServers: Array.isArray(body.mcpServers) ? body.mcpServers.map(String) : undefined,
+            tags: Array.isArray(body.tags) ? body.tags.map(String) : undefined,
+            owner: typeof body.owner === 'string' ? body.owner : undefined,
+            registeredBy: caller.username,
+            actorRole: caller.role,
+          });
+          sendJson(res, 201, { agent });
+          return;
+        }
+
+        const agentDelMatch = path.match(/^\/api\/v1\/agents\/([a-z0-9-]+)$/);
+        if (method === 'DELETE' && agentDelMatch) {
+          if (!caller.isAdmin) {
+            sendJson(res, 403, { error: 'Deleting agents requires admin role' });
+            return;
+          }
+          const deleted = hub.deleteAgent(agentDelMatch[1], caller.username, caller.role);
+          sendJson(res, deleted ? 200 : 404, deleted ? { deleted: true } : { error: 'Agent not found' });
+          return;
+        }
+
+        const authCardMatch = path.match(/^\/api\/v1\/agents\/([a-z0-9-]+)\/agent-card\.json$/);
+        if (method === 'GET' && authCardMatch) {
+          const ag = hub.getAgent(authCardMatch[1]);
+          sendJson(res, ag ? 200 : 404, ag ? ag.agentCard : { error: 'Agent not found' });
+          return;
+        }
+
+        if (method === 'GET' && path === '/api/v1/graph') {
+          const mcpRes = await listMcpCatalog({ registryUrl: hub.cfg.mcpRegistryUrl, storage: hub.storage }).catch(() => ({ servers: [] }));
+          sendJson(res, 200, hub.buildDependencyGraph(mcpRes.servers));
+          return;
+        }
+
+        const skillEvalsMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/evals$/);
+        if (skillEvalsMatch) {
+          if (method === 'GET') {
+            sendJson(res, 200, { evals: hub.listSkillEvals(skillEvalsMatch[1]) });
+            return;
+          }
+          if (method === 'POST') {
+            if (!caller.canPublish) {
+              sendJson(res, 403, { error: 'Attaching evaluation records requires operator or admin role' });
+              return;
+            }
+            const body = await readJsonBody(req);
+            const category = typeof body.category === 'string' ? body.category.trim() : 'safety';
+            const provider = typeof body.provider === 'string' ? body.provider.trim() : '';
+            const benchmark = typeof body.benchmark === 'string' ? body.benchmark.trim() : '';
+            if (!provider || !benchmark) {
+              sendJson(res, 400, { error: 'provider and benchmark are required' });
+              return;
+            }
+            const evalRec = await hub.attachSkillEval({
+              name: skillEvalsMatch[1],
+              version: typeof body.version === 'string' ? body.version : undefined,
+              category,
+              provider,
+              benchmark,
+              score: typeof body.score === 'number' ? body.score : body.score != null && body.score !== '' ? Number(body.score) : undefined,
+              passed: body.passed !== false,
+              summary: typeof body.summary === 'string' ? body.summary.trim() : undefined,
+              submittedBy: caller.username,
+              actorRole: caller.role,
+            });
+            sendJson(res, 201, { eval: evalRec });
+            return;
+          }
+        }
+
+        const depMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/(deprecate|restore)$/);
+        if (method === 'POST' && depMatch) {
+          if (!caller.isAdmin) {
+            sendJson(res, 403, { error: 'Deprecating or restoring skills requires admin role' });
+            return;
+          }
+          const body = await readJsonBody(req).catch(() => ({} as Record<string, unknown>));
+          const deprecated = depMatch[2] === 'deprecate';
+          const updated = hub.deprecateSkill({
+            name: depMatch[1],
+            version: typeof body.version === 'string' ? body.version : undefined,
+            deprecated,
+            actor: caller.username,
+            actorRole: caller.role,
+            reason: typeof body.reason === 'string' ? body.reason : undefined,
+          });
+          sendJson(res, updated > 0 ? 200 : 404, updated > 0 ? { updated, deprecated } : { error: 'Skill not found' });
           return;
         }
 

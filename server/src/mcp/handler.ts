@@ -115,6 +115,16 @@ const MCP_TOOLS = [
       },
     },
   },
+  {
+    name: 'list_agents',
+    description: 'List registered A2A AgentCard AI agents and their linked skills and MCP servers.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Optional keyword search across agent name, description, skills, and MCP servers' },
+      },
+    },
+  },
 ];
 
 function ok(id: string | number | null | undefined, result: unknown) {
@@ -326,6 +336,11 @@ export async function handleMcpJsonRpc(
       if (!name) return ok(id, toolText('Missing required argument: name', true));
       const report = await hub.verifySkillRelease(name, version);
       return ok(id, toolText(JSON.stringify(report, null, 2)));
+    }
+
+    if (toolName === 'list_agents') {
+      const query = typeof args.query === 'string' ? args.query : undefined;
+      return ok(id, toolText(JSON.stringify({ agents: hub.listAgents({ query }) }, null, 2)));
     }
 
     return err(id, -32601, `Unknown tool: ${toolName}`);

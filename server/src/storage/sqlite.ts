@@ -9,10 +9,12 @@ import type {
   CallerRole,
   CatalogEntry,
   DraftSkillRecord,
+  EvalRecord,
   McpServerOverride,
   PromotionRequestRecord,
   PublishedPluginBundle,
   PublishedSkillRelease,
+  RegisteredAgentRecord,
   StorageProvider,
   StoredFileEntry,
   StoredServiceToken,
@@ -161,6 +163,40 @@ export class SqliteStorageProvider implements StorageProvider {
         reviewed_at TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_promo_status ON promotion_requests(status, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS agents (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        version TEXT NOT NULL DEFAULT '1.0.0',
+        description TEXT NOT NULL DEFAULT '',
+        url TEXT NOT NULL,
+        agent_card_json TEXT NOT NULL DEFAULT '{}',
+        skills_json TEXT NOT NULL DEFAULT '[]',
+        mcp_servers_json TEXT NOT NULL DEFAULT '[]',
+        tags_json TEXT NOT NULL DEFAULT '[]',
+        status TEXT NOT NULL DEFAULT 'active',
+        owner TEXT,
+        registered_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS eval_records (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        target_type TEXT NOT NULL,
+        target_name TEXT NOT NULL,
+        target_version TEXT NOT NULL,
+        category TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        benchmark TEXT NOT NULL,
+        score REAL,
+        passed INTEGER NOT NULL DEFAULT 1,
+        summary TEXT,
+        referrer_digest TEXT,
+        submitted_by TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_eval_target ON eval_records(target_type, target_name, id DESC);
     `);
 
     // Idempotent column additions for APS §13 signatures on existing databases
@@ -352,15 +388,26 @@ export class SqliteStorageProvider implements StorageProvider {
       .run(sig.signatureDigest, sig.signedBy, sig.signedAt, name.toLowerCase(), version);
   }
 
-  listCatalog(opts: { query?: string; tag?: string } = {}): CatalogEntry[] {
+  setReleaseDeprecated(name: string, deprecated: boolean, version?: string): number {
+    const val = deprecated ? 1 : 0;
+    const res = version
+      ? this.db.prepare('UPDATE releases SET deprecated = ? WHERE name = ? AND version = ?').run(val, name.toLowerCase(), version)
+      : this.db.prepare('UPDATE releases SET deprecated = ? WHERE name = ?').run(val, name.toLowerCase());
+    return Number(res.changes);
+  }
+
+  listCatalog(opts: { query?: string; tag?: string; includeDeprecated?: boolean } = {}): CatalogEntry[] {
+    const depFilter = opts.includeDeprecated ? '' : 'WHERE r.deprecated = 0';
+    const subDepFilter = opts.includeDeprecated ? '' : 'AND r3.deprecated = 0';
+    const countDepFilter = opts.includeDeprecated ? '' : 'AND r2.deprecated = 0';
     const rows = this.db
       .prepare(
-        `SELECT r.*, (SELECT COUNT(*) FROM releases r2 WHERE r2.name = r.name AND r2.deprecated = 0) AS version_count
+        `SELECT r.*, (SELECT COUNT(*) FROM releases r2 WHERE r2.name = r.name ${countDepFilter}) AS version_count
          FROM releases r
-         WHERE r.deprecated = 0
-           AND r.rowid = (
+         ${depFilter}
+           ${depFilter ? 'AND' : 'WHERE'} r.rowid = (
              SELECT r3.rowid FROM releases r3
-             WHERE r3.name = r.name AND r3.deprecated = 0
+             WHERE r3.name = r.name ${subDepFilter}
              ORDER BY r3.published_at DESC, r3.rowid DESC
              LIMIT 1
            )
@@ -822,6 +869,150 @@ export class SqliteStorageProvider implements StorageProvider {
       .run(update.status, update.reviewer.toLowerCase(), update.reviewNote ?? null, now, id);
     if (Number(res.changes) === 0) return null;
     return this.getPromotionRequest(id);
+  }
+
+  // ---- A2A AgentCard Registry ----
+
+  private rowToAgent(r: Record<string, unknown>): RegisteredAgentRecord {
+    return {
+      id: String(r.id),
+      name: String(r.name),
+      version: String(r.version || '1.0.0'),
+      description: String(r.description || ''),
+      url: String(r.url),
+      agentCard: JSON.parse(String(r.agent_card_json || '{}')) as Record<string, unknown>,
+      skills: JSON.parse(String(r.skills_json || '[]')) as string[],
+      mcpServers: JSON.parse(String(r.mcp_servers_json || '[]')) as string[],
+      tags: JSON.parse(String(r.tags_json || '[]')) as string[],
+      status: r.status === 'deprecated' ? 'deprecated' : 'active',
+      ...(r.owner ? { owner: String(r.owner) } : {}),
+      registeredBy: String(r.registered_by),
+      createdAt: String(r.created_at),
+      updatedAt: String(r.updated_at),
+    };
+  }
+
+  listAgents(opts: { query?: string } = {}): RegisteredAgentRecord[] {
+    const rows = this.db.prepare('SELECT * FROM agents ORDER BY updated_at DESC').all() as Record<string, unknown>[];
+    const items = rows.map((r) => this.rowToAgent(r));
+    const q = opts.query?.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter((a) =>
+      `${a.id} ${a.name} ${a.description} ${a.url} ${a.skills.join(' ')} ${a.mcpServers.join(' ')} ${a.tags.join(' ')}`
+        .toLowerCase()
+        .includes(q)
+    );
+  }
+
+  getAgent(id: string): RegisteredAgentRecord | null {
+    const row = this.db.prepare('SELECT * FROM agents WHERE id = ?').get(id.toLowerCase()) as
+      | Record<string, unknown>
+      | undefined;
+    return row ? this.rowToAgent(row) : null;
+  }
+
+  upsertAgent(agent: Omit<RegisteredAgentRecord, 'createdAt' | 'updatedAt'>): RegisteredAgentRecord {
+    const id = agent.id.toLowerCase();
+    const existing = this.getAgent(id);
+    const now = new Date().toISOString();
+    const createdAt = existing ? existing.createdAt : now;
+    this.db
+      .prepare(
+        `INSERT INTO agents (
+           id, name, version, description, url, agent_card_json,
+           skills_json, mcp_servers_json, tags_json, status, owner,
+           registered_by, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           name = excluded.name,
+           version = excluded.version,
+           description = excluded.description,
+           url = excluded.url,
+           agent_card_json = excluded.agent_card_json,
+           skills_json = excluded.skills_json,
+           mcp_servers_json = excluded.mcp_servers_json,
+           tags_json = excluded.tags_json,
+           status = excluded.status,
+           owner = excluded.owner,
+           registered_by = excluded.registered_by,
+           updated_at = excluded.updated_at`
+      )
+      .run(
+        id,
+        agent.name,
+        agent.version || '1.0.0',
+        agent.description || '',
+        agent.url,
+        JSON.stringify(agent.agentCard || {}),
+        JSON.stringify(agent.skills || []),
+        JSON.stringify(agent.mcpServers || []),
+        JSON.stringify(agent.tags || []),
+        agent.status || 'active',
+        agent.owner ?? null,
+        agent.registeredBy,
+        createdAt,
+        now
+      );
+    return this.getAgent(id)!;
+  }
+
+  deleteAgent(id: string): boolean {
+    const res = this.db.prepare('DELETE FROM agents WHERE id = ?').run(id.toLowerCase());
+    return Number(res.changes) > 0;
+  }
+
+  // ---- External Evaluation Signals (APS §13) ----
+
+  recordEval(ev: Omit<EvalRecord, 'id' | 'createdAt'>): EvalRecord {
+    const now = new Date().toISOString();
+    const res = this.db
+      .prepare(
+        `INSERT INTO eval_records (
+           target_type, target_name, target_version, category, provider,
+           benchmark, score, passed, summary, referrer_digest, submitted_by, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        ev.targetType,
+        ev.targetName.toLowerCase(),
+        ev.targetVersion,
+        ev.category,
+        ev.provider,
+        ev.benchmark,
+        ev.score ?? null,
+        ev.passed ? 1 : 0,
+        ev.summary ?? null,
+        ev.referrerDigest ?? null,
+        ev.submittedBy,
+        now
+      );
+    return {
+      ...ev,
+      targetName: ev.targetName.toLowerCase(),
+      id: Number(res.lastInsertRowid),
+      createdAt: now,
+    };
+  }
+
+  listEvals(targetType: 'skill' | 'plugin' | 'agent', targetName: string): EvalRecord[] {
+    const rows = this.db
+      .prepare('SELECT * FROM eval_records WHERE target_type = ? AND target_name = ? ORDER BY id DESC LIMIT 50')
+      .all(targetType, targetName.toLowerCase()) as Record<string, unknown>[];
+    return rows.map((r) => ({
+      id: Number(r.id),
+      targetType: (r.target_type as 'skill' | 'plugin' | 'agent') || 'skill',
+      targetName: String(r.target_name),
+      targetVersion: String(r.target_version),
+      category: String(r.category),
+      provider: String(r.provider),
+      benchmark: String(r.benchmark),
+      ...(r.score != null ? { score: Number(r.score) } : {}),
+      passed: Boolean(r.passed),
+      ...(r.summary ? { summary: String(r.summary) } : {}),
+      ...(r.referrer_digest ? { referrerDigest: String(r.referrer_digest) } : {}),
+      submittedBy: String(r.submitted_by),
+      createdAt: String(r.created_at),
+    }));
   }
 
   close(): void {

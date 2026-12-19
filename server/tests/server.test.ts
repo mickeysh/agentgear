@@ -148,7 +148,7 @@ test('MCP server + Hub service end-to-end: save_skill -> promote_skill -> search
     const toolsResp = (await handleMcpJsonRpc({ id: 2, method: 'tools/list' }, regularUser, hub)) as {
       result: { tools: Array<{ name: string }> };
     };
-    assert.equal(toolsResp.result.tools.length, 7);
+    assert.equal(toolsResp.result.tools.length, 8);
 
     // 2. Regular user saves a multi-file personal draft via MCP
     const saveResp = (await handleMcpJsonRpc(

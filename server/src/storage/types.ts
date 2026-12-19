@@ -62,6 +62,44 @@ export interface PromotionRequestRecord {
   reviewedAt?: string;
 }
 
+export interface RegisteredAgentRecord {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  url: string;
+  agentCard: Record<string, unknown>;
+  skills: string[];
+  mcpServers: string[];
+  tags: string[];
+  status: 'active' | 'deprecated';
+  owner?: string;
+  registeredBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EvalRecord {
+  id: number;
+  targetType: 'skill' | 'plugin' | 'agent';
+  targetName: string;
+  targetVersion: string;
+  category: string;
+  provider: string;
+  benchmark: string;
+  score?: number;
+  passed: boolean;
+  summary?: string;
+  referrerDigest?: string;
+  submittedBy: string;
+  createdAt: string;
+}
+
+export interface DependencyGraph {
+  nodes: Array<{ id: string; kind: 'agent' | 'plugin' | 'skill' | 'mcp'; label: string; sub?: string }>;
+  edges: Array<{ from: string; to: string; relation: 'uses_skill' | 'bundles_skill' | 'requires_mcp' }>;
+}
+
 export interface StoredFileEntry {
   path: string;
   /** UTF-8 string or base64-encoded binary content. */
@@ -177,10 +215,21 @@ export interface StorageProvider {
   // Published OCI Releases (immutable shared skills)
   recordRelease(release: PublishedSkillRelease): PublishedSkillRelease;
   updateReleaseSignature(name: string, version: string, sig: { signatureDigest: string; signedBy: string; signedAt: string }): void;
-  listCatalog(opts?: { query?: string; tag?: string }): CatalogEntry[];
+  setReleaseDeprecated(name: string, deprecated: boolean, version?: string): number;
+  listCatalog(opts?: { query?: string; tag?: string; includeDeprecated?: boolean }): CatalogEntry[];
   listVersions(name: string): PublishedSkillRelease[];
   getRelease(name: string, version?: string): PublishedSkillRelease | null;
   getReleaseByDigest(digest: string): PublishedSkillRelease | null;
+
+  // A2A AgentCard Registry
+  listAgents(opts?: { query?: string }): RegisteredAgentRecord[];
+  getAgent(id: string): RegisteredAgentRecord | null;
+  upsertAgent(agent: Omit<RegisteredAgentRecord, 'createdAt' | 'updatedAt'>): RegisteredAgentRecord;
+  deleteAgent(id: string): boolean;
+
+  // External Evaluation Signals (APS §13)
+  recordEval(ev: Omit<EvalRecord, 'id' | 'createdAt'>): EvalRecord;
+  listEvals(targetType: 'skill' | 'plugin' | 'agent', targetName: string): EvalRecord[];
 
   // Published APS plugin.v1 multi-skill bundles
   recordPlugin(plugin: PublishedPluginBundle): PublishedPluginBundle;
