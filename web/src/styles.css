@@ -173,9 +173,9 @@ code, pre, .mono { font-family: var(--ag-font-mono); }
 
 /* Unified Entity Color System (matches Dependency Graph) */
 .pill.mcp, .chip.mcp {
-  background: rgba(246, 173, 85, 0.14);
-  color: #f6ad55;
-  border-color: rgba(246, 173, 85, 0.38);
+  background: rgba(74, 222, 128, 0.14);
+  color: #4ade80;
+  border-color: rgba(74, 222, 128, 0.38);
 }
 
 .pill.skill, .chip.skill {
@@ -191,15 +191,15 @@ code, pre, .mono { font-family: var(--ag-font-mono); }
 }
 
 .pill.agent, .chip.agent {
-  background: rgba(74, 222, 128, 0.14);
-  color: #4ade80;
-  border-color: rgba(74, 222, 128, 0.38);
+  background: rgba(246, 173, 85, 0.14);
+  color: #f6ad55;
+  border-color: rgba(246, 173, 85, 0.38);
 }
 
 :root[data-theme='light'] .pill.mcp, :root[data-theme='light'] .chip.mcp {
-  background: #ffedd5;
-  color: #c2410c;
-  border-color: #fdba74;
+  background: #dcfce7;
+  color: #15803d;
+  border-color: #86efac;
 }
 
 :root[data-theme='light'] .pill.skill, :root[data-theme='light'] .chip.skill {
@@ -215,9 +215,9 @@ code, pre, .mono { font-family: var(--ag-font-mono); }
 }
 
 :root[data-theme='light'] .pill.agent, :root[data-theme='light'] .chip.agent {
-  background: #dcfce7;
-  color: #15803d;
-  border-color: #86efac;
+  background: #ffedd5;
+  color: #c2410c;
+  border-color: #fdba74;
 }
 
 .topnav-search {

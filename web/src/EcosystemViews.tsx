@@ -139,16 +139,16 @@ const KIND_STYLE: Record<
   'agent' | 'plugin' | 'skill' | 'mcp',
   { badge: string; title: string; color: string; bg: string }
 > = {
-  mcp: { badge: 'MCP', title: 'MCP Servers', color: '#f6ad55', bg: 'rgba(246, 173, 85, 0.14)' },
+  mcp: { badge: 'MCP', title: 'MCP Servers', color: '#4ade80', bg: 'rgba(74, 222, 128, 0.14)' },
   skill: { badge: 'SKILL', title: 'Published Skills', color: '#5cc8ff', bg: 'rgba(92, 200, 255, 0.14)' },
   plugin: { badge: 'BUNDLE', title: 'Plugin Bundles', color: '#f472b6', bg: 'rgba(244, 114, 182, 0.14)' },
-  agent: { badge: 'AGENT', title: 'A2A Agents', color: '#4ade80', bg: 'rgba(74, 222, 128, 0.14)' },
+  agent: { badge: 'AGENT', title: 'A2A Agents', color: '#f6ad55', bg: 'rgba(246, 173, 85, 0.14)' },
 };
 
 function relationColor(rel: 'uses_skill' | 'bundles_skill' | 'requires_mcp'): string {
-  if (rel === 'uses_skill') return '#4ade80';
+  if (rel === 'uses_skill') return '#f6ad55';
   if (rel === 'bundles_skill') return '#f472b6';
-  return '#f6ad55';
+  return '#4ade80';
 }
 
 interface DisplayNode {
@@ -710,9 +710,9 @@ export function DependencyGraphView(props: { graph: DependencyGraphData | null; 
             pointerEvents: 'none',
           }}
         >
-          Flow (Right → Left): <span style={{ color: '#4ade80' }}>Agent</span> →{' '}
+          Flow (Right → Left): <span style={{ color: '#f6ad55' }}>Agent</span> →{' '}
           <span style={{ color: '#f472b6' }}>Bundle</span> → <span style={{ color: '#5cc8ff' }}>Skill</span> →{' '}
-          <span style={{ color: '#f6ad55' }}>MCP</span> · Click dashed groups to expand · Drag to pan
+          <span style={{ color: '#4ade80' }}>MCP</span> · Click dashed groups to expand · Drag to pan
         </div>
       </div>
 
