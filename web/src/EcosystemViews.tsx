@@ -36,13 +36,13 @@ export interface DependencyGraphData {
   edges: Array<{ from: string; to: string; relation: 'uses_skill' | 'bundles_skill' | 'requires_mcp' }>;
 }
 
-/* ---------- 1. A2A AgentCard Registry View ---------- */
+/* ---------- 1. A2A AgentCard Registry View (matches MCP Catalog tile layout) ---------- */
 export function AgentsView(props: {
   agents: RegisteredAgent[];
+  selectedId?: string | null;
   canPublish: boolean;
-  isAdmin: boolean;
+  onSelect: (agent: RegisteredAgent) => void;
   onOpenRegister: () => void;
-  onDelete: (id: string) => Promise<void>;
 }) {
   const [query, setQuery] = useState('');
   const filtered = useMemo(() => {
@@ -83,53 +83,42 @@ export function AgentsView(props: {
       ) : (
         <div className="skill-grid">
           {filtered.map((a) => (
-            <article className="card" key={a.id}>
+            <article
+              key={a.id}
+              className={`card clickable ${props.selectedId === a.id ? 'selected' : ''}`}
+              onClick={() => props.onSelect(a)}
+            >
               <div className="card-head">
-                <div style={{ minWidth: 0 }}>
-                  <h3 className="card-title">{a.name}</h3>
-                  <div className="card-slug mono">
-                    {a.id} · v{a.version}
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, minWidth: 0 }}>
+                  <div className="mcp-icon-fallback">{a.name.slice(0, 2).toUpperCase()}</div>
+                  <div style={{ minWidth: 0 }}>
+                    <h3 className="card-title">{a.name}</h3>
+                    <div className="card-slug mono">
+                      {a.id} · v{a.version}
+                    </div>
                   </div>
                 </div>
                 <span className="pill ok">A2A</span>
               </div>
               <div className="card-body">
                 <p className="desc">{a.description || 'Registered A2A AgentCard endpoint.'}</p>
-                <div className="mono" style={{ fontSize: 11.5, color: 'var(--ag-accent)', wordBreak: 'break-all' }}>
-                  {a.url}
-                </div>
                 <div className="chips">
-                  {a.skills.map((s) => (
-                    <span className="chip mono" key={s}>
-                      skill:{s}
+                  {a.skills.length > 0 && (
+                    <span className="chip">
+                      {a.skills.length} skill{a.skills.length === 1 ? '' : 's'}
                     </span>
-                  ))}
-                  {a.mcpServers.map((m) => (
-                    <span className="chip mcp mono" key={m}>
-                      mcp:{m.split('/').pop()}
+                  )}
+                  {a.mcpServers.length > 0 && (
+                    <span className="chip mcp">
+                      {a.mcpServers.length} MCP{a.mcpServers.length === 1 ? '' : 's'}
                     </span>
-                  ))}
-                  {a.tags.map((t) => (
+                  )}
+                  {a.owner && <span className="chip">{a.owner}</span>}
+                  {a.tags.slice(0, 3).map((t) => (
                     <span className="chip" key={t}>
                       #{t}
                     </span>
                   ))}
-                </div>
-                <div style={{ display: 'flex', gap: 8, marginTop: 'auto', flexWrap: 'wrap' }}>
-                  <a
-                    className="btn secondary"
-                    href={`/api/v1/agents/${encodeURIComponent(a.id)}/agent-card.json`}
-                    target="_blank"
-                    rel="noreferrer"
-                    style={{ textDecoration: 'none' }}
-                  >
-                    agent-card.json ↗
-                  </a>
-                  {props.isAdmin && (
-                    <button className="btn danger" onClick={() => void props.onDelete(a.id)}>
-                      Delete
-                    </button>
-                  )}
                 </div>
               </div>
             </article>

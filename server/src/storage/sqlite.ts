@@ -8,6 +8,7 @@ import type {
   AuditLogEntry,
   CallerRole,
   CatalogEntry,
+  CustomMcpServerRecord,
   DraftSkillRecord,
   EvalRecord,
   McpServerOverride,
@@ -197,6 +198,24 @@ export class SqliteStorageProvider implements StorageProvider {
         created_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_eval_target ON eval_records(target_type, target_name, id DESC);
+
+      CREATE TABLE IF NOT EXISTS custom_mcp_servers (
+        name TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        version TEXT NOT NULL DEFAULT '1.0.0',
+        remote_url TEXT NOT NULL,
+        transport TEXT NOT NULL DEFAULT 'streamable-http',
+        category TEXT,
+        owner TEXT,
+        auth TEXT,
+        icon_url TEXT,
+        website_url TEXT,
+        tags_json TEXT NOT NULL DEFAULT '[]',
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
     `);
 
     // Idempotent column additions for APS §13 signatures on existing databases
@@ -593,6 +612,79 @@ export class SqliteStorageProvider implements StorageProvider {
 
   deleteMcpOverride(name: string): boolean {
     const res = this.db.prepare('DELETE FROM mcp_overrides WHERE name = ?').run(name);
+    return Number(res.changes) > 0;
+  }
+
+  listCustomMcpServers(): CustomMcpServerRecord[] {
+    const rows = this.db.prepare('SELECT * FROM custom_mcp_servers ORDER BY title ASC').all() as Record<string, unknown>[];
+    return rows.map((r) => ({
+      name: String(r.name),
+      title: String(r.title),
+      description: String(r.description || ''),
+      version: String(r.version || '1.0.0'),
+      remoteUrl: String(r.remote_url),
+      transport: String(r.transport || 'streamable-http'),
+      ...(r.category ? { category: String(r.category) } : {}),
+      ...(r.owner ? { owner: String(r.owner) } : {}),
+      ...(r.auth ? { auth: String(r.auth) } : {}),
+      ...(r.icon_url ? { iconUrl: String(r.icon_url) } : {}),
+      ...(r.website_url ? { websiteUrl: String(r.website_url) } : {}),
+      tags: JSON.parse(String(r.tags_json || '[]')) as string[],
+      createdBy: String(r.created_by),
+      createdAt: String(r.created_at),
+      updatedAt: String(r.updated_at),
+    }));
+  }
+
+  upsertCustomMcpServer(server: Omit<CustomMcpServerRecord, 'createdAt' | 'updatedAt'>): CustomMcpServerRecord {
+    const existing = this.db.prepare('SELECT created_at FROM custom_mcp_servers WHERE name = ?').get(server.name) as
+      | { created_at?: string }
+      | undefined;
+    const now = new Date().toISOString();
+    const createdAt = existing?.created_at || now;
+    this.db
+      .prepare(
+        `INSERT INTO custom_mcp_servers (
+           name, title, description, version, remote_url, transport,
+           category, owner, auth, icon_url, website_url, tags_json,
+           created_by, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(name) DO UPDATE SET
+           title = excluded.title,
+           description = excluded.description,
+           version = excluded.version,
+           remote_url = excluded.remote_url,
+           transport = excluded.transport,
+           category = excluded.category,
+           owner = excluded.owner,
+           auth = excluded.auth,
+           icon_url = excluded.icon_url,
+           website_url = excluded.website_url,
+           tags_json = excluded.tags_json,
+           updated_at = excluded.updated_at`
+      )
+      .run(
+        server.name,
+        server.title,
+        server.description || '',
+        server.version || '1.0.0',
+        server.remoteUrl,
+        server.transport || 'streamable-http',
+        server.category ?? null,
+        server.owner ?? null,
+        server.auth ?? null,
+        server.iconUrl ?? null,
+        server.websiteUrl ?? null,
+        JSON.stringify(server.tags || []),
+        server.createdBy,
+        createdAt,
+        now
+      );
+    return { ...server, createdAt, updatedAt: now };
+  }
+
+  deleteCustomMcpServer(name: string): boolean {
+    const res = this.db.prepare('DELETE FROM custom_mcp_servers WHERE name = ?').run(name);
     return Number(res.changes) > 0;
   }
 

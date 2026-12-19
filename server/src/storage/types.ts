@@ -184,6 +184,24 @@ export interface PublishedPluginBundle {
   signedAt?: string;
 }
 
+export interface CustomMcpServerRecord {
+  name: string;
+  title: string;
+  description: string;
+  version: string;
+  remoteUrl: string;
+  transport: string;
+  category?: string;
+  owner?: string;
+  auth?: string;
+  iconUrl?: string;
+  websiteUrl?: string;
+  tags: string[];
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface McpServerOverride {
   name: string;
   title?: string;
@@ -237,10 +255,13 @@ export interface StorageProvider {
   getPlugin(name: string, version?: string): PublishedPluginBundle | null;
   getPluginByDigest(digest: string): PublishedPluginBundle | null;
 
-  // MCP Registry metadata overrides (optional enrichment/edits from UI)
+  // MCP Registry metadata overrides & Hub-registered custom MCP servers
   listMcpOverrides(): McpServerOverride[];
   upsertMcpOverride(override: McpServerOverride): McpServerOverride;
   deleteMcpOverride(name: string): boolean;
+  listCustomMcpServers(): CustomMcpServerRecord[];
+  upsertCustomMcpServer(server: Omit<CustomMcpServerRecord, 'createdAt' | 'updatedAt'>): CustomMcpServerRecord;
+  deleteCustomMcpServer(name: string): boolean;
 
   // Runtime Hub Settings (Admin-editable overrides persisted in SQLite)
   getSetting<T>(key: string): T | null;

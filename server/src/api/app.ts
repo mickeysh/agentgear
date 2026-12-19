@@ -292,6 +292,46 @@ export function createRequestHandler(deps: {
           return;
         }
 
+        if (method === 'POST' && path === '/api/v1/mcp-catalog') {
+          if (!caller.canPublish) {
+            sendJson(res, 403, { error: 'Adding MCP servers requires operator or admin role' });
+            return;
+          }
+          const body = await readJsonBody(req);
+          const name = typeof body.name === 'string' ? body.name.trim() : '';
+          const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim() : name.split('/').pop() || name;
+          const remoteUrl = typeof body.remoteUrl === 'string' ? body.remoteUrl.trim() : '';
+          if (!name || !remoteUrl) {
+            sendJson(res, 400, { error: 'name and remoteUrl are required' });
+            return;
+          }
+          const saved = hub.storage.upsertCustomMcpServer({
+            name,
+            title,
+            description: typeof body.description === 'string' ? body.description.trim() : '',
+            version: typeof body.version === 'string' && body.version.trim() ? body.version.trim() : '1.0.0',
+            remoteUrl,
+            transport: typeof body.transport === 'string' && body.transport.trim() ? body.transport.trim() : 'streamable-http',
+            ...(typeof body.category === 'string' && body.category.trim() ? { category: body.category.trim() } : {}),
+            ...(typeof body.owner === 'string' && body.owner.trim() ? { owner: body.owner.trim() } : {}),
+            ...(typeof body.auth === 'string' && body.auth.trim() ? { auth: body.auth.trim() } : {}),
+            ...(typeof body.iconUrl === 'string' && body.iconUrl.trim() ? { iconUrl: body.iconUrl.trim() } : {}),
+            ...(typeof body.websiteUrl === 'string' && body.websiteUrl.trim() ? { websiteUrl: body.websiteUrl.trim() } : {}),
+            tags: Array.isArray(body.tags) ? body.tags.map(String).filter(Boolean) : [],
+            createdBy: caller.username,
+          });
+          hub.storage.recordAudit({
+            actor: caller.username,
+            actorRole: caller.role,
+            action: 'mcp.server_added',
+            targetType: 'mcp_server',
+            targetId: saved.name,
+            details: { remoteUrl: saved.remoteUrl },
+          });
+          sendJson(res, 201, { server: saved });
+          return;
+        }
+
         const mcpOverrideMatch = path.match(/^\/api\/v1\/mcp-catalog\/(.+)$/);
         if (mcpOverrideMatch) {
           const serverName = decodeURIComponent(mcpOverrideMatch[1]);
@@ -323,6 +363,24 @@ export function createRequestHandler(deps: {
             return;
           }
           if (method === 'DELETE') {
+            if (url.searchParams.get('custom') === '1') {
+              if (!caller.isAdmin) {
+                sendJson(res, 403, { error: 'Deleting custom MCP servers requires admin role' });
+                return;
+              }
+              const deleted = hub.storage.deleteCustomMcpServer(serverName);
+              if (deleted) {
+                hub.storage.recordAudit({
+                  actor: caller.username,
+                  actorRole: caller.role,
+                  action: 'mcp.server_deleted',
+                  targetType: 'mcp_server',
+                  targetId: serverName,
+                });
+              }
+              sendJson(res, deleted ? 200 : 404, deleted ? { deleted: true } : { error: 'Custom MCP server not found' });
+              return;
+            }
             if (!caller.canPublish) {
               sendJson(res, 403, { error: 'Resetting MCP catalog metadata requires operator or admin role' });
               return;

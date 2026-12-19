@@ -97,6 +97,7 @@ interface McpCatalogServer {
   toolCategories: string[];
   notes?: string;
   hasOverride: boolean;
+  isCustom?: boolean;
   linkedSkills: string[];
 }
 
@@ -253,6 +254,7 @@ export function App() {
   const [promotions, setPromotions] = useState<PromotionRequest[]>([]);
   const [settingsPayload, setSettingsPayload] = useState<SettingsPayload | null>(null);
   const [agents, setAgents] = useState<RegisteredAgent[]>([]);
+  const [selectedAgent, setSelectedAgent] = useState<RegisteredAgent | null>(null);
   const [depGraph, setDepGraph] = useState<DependencyGraphData | null>(null);
   const [selectedEvals, setSelectedEvals] = useState<EvalRecordItem[]>([]);
   const [showAgentDrawer, setShowAgentDrawer] = useState(false);
@@ -263,6 +265,20 @@ export function App() {
   const [agentSkills, setAgentSkills] = useState<string[]>([]);
   const [agentMcps, setAgentMcps] = useState<string[]>([]);
   const [savingAgent, setSavingAgent] = useState(false);
+
+  // Add Custom MCP Server drawer state
+  const [showAddMcpDrawer, setShowAddMcpDrawer] = useState(false);
+  const [newMcpName, setNewMcpName] = useState('');
+  const [newMcpTitle, setNewMcpTitle] = useState('');
+  const [newMcpUrl, setNewMcpUrl] = useState('');
+  const [newMcpTransport, setNewMcpTransport] = useState('streamable-http');
+  const [newMcpCategory, setNewMcpCategory] = useState('');
+  const [newMcpAuth, setNewMcpAuth] = useState('OAuth 2.1 (OIDC)');
+  const [newMcpOwner, setNewMcpOwner] = useState('');
+  const [newMcpIconUrl, setNewMcpIconUrl] = useState('');
+  const [newMcpTags, setNewMcpTags] = useState('');
+  const [newMcpDesc, setNewMcpDesc] = useState('');
+  const [savingNewMcp, setSavingNewMcp] = useState(false);
 
   // Skill Inspector, Diff & APS §13 Verification state
   const [selected, setSelected] = useState<CatalogSkill | null>(null);
@@ -806,6 +822,64 @@ export function App() {
     const res = await fetch(`/api/v1/agents/${encodeURIComponent(id)}`, { method: 'DELETE', headers: authHeaders() });
     if (res.ok) {
       setStatus({ kind: 'ok', text: `Deleted agent "${id}"` });
+      setSelectedAgent(null);
+      await refresh();
+    }
+  };
+
+  const addCustomMcpServer = async () => {
+    if (!newMcpName.trim() || !newMcpUrl.trim()) {
+      setStatus({ kind: 'err', text: 'Server ID (name) and Remote URL are required.' });
+      return;
+    }
+    setSavingNewMcp(true);
+    setStatus(null);
+    try {
+      const res = await fetch('/api/v1/mcp-catalog', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({
+          name: newMcpName.trim(),
+          title: newMcpTitle.trim() || newMcpName.trim().split('/').pop(),
+          remoteUrl: newMcpUrl.trim(),
+          transport: newMcpTransport,
+          category: newMcpCategory.trim() || undefined,
+          auth: newMcpAuth.trim() || undefined,
+          owner: newMcpOwner.trim() || undefined,
+          iconUrl: newMcpIconUrl.trim() || undefined,
+          tags: newMcpTags.split(',').map((t) => t.trim()).filter(Boolean),
+          description: newMcpDesc.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatus({ kind: 'err', text: data.error || 'Failed to add MCP server' });
+        return;
+      }
+      setStatus({ kind: 'ok', text: `Added MCP server "${data.server.title}" (${data.server.name})` });
+      setNewMcpName('');
+      setNewMcpTitle('');
+      setNewMcpUrl('');
+      setNewMcpCategory('');
+      setNewMcpOwner('');
+      setNewMcpIconUrl('');
+      setNewMcpTags('');
+      setNewMcpDesc('');
+      setShowAddMcpDrawer(false);
+      await refresh();
+    } finally {
+      setSavingNewMcp(false);
+    }
+  };
+
+  const deleteCustomMcpServer = async (name: string) => {
+    const res = await fetch(`/api/v1/mcp-catalog/${encodeURIComponent(name)}?custom=1`, {
+      method: 'DELETE',
+      headers: authHeaders(),
+    });
+    if (res.ok) {
+      setStatus({ kind: 'ok', text: `Deleted custom MCP server "${name}"` });
+      setSelectedMcp(null);
       await refresh();
     }
   };
@@ -1389,6 +1463,21 @@ export function App() {
                 <span className="pill">
                   {filteredMcp.length} of {mcpCatalog.length}
                 </span>
+                {me?.canPublish && (
+                  <button
+                    className="btn"
+                    onClick={() => {
+                      setSelected(null);
+                      setSelectedMcp(null);
+                      setSelectedAgent(null);
+                      setShowPluginBuilder(false);
+                      setShowAgentDrawer(false);
+                      setShowAddMcpDrawer(true);
+                    }}
+                  >
+                    + Add MCP Server
+                  </button>
+                )}
               </div>
 
               {mcpCategories.length > 0 && (
@@ -1579,15 +1668,24 @@ export function App() {
           {nav === 'agents' && (
             <AgentsView
               agents={agents}
+              selectedId={selectedAgent?.id}
               canPublish={Boolean(me?.canPublish)}
-              isAdmin={Boolean(me?.isAdmin)}
-              onOpenRegister={() => {
+              onSelect={(ag) => {
                 setSelected(null);
                 setSelectedMcp(null);
                 setShowPluginBuilder(false);
+                setShowAgentDrawer(false);
+                setShowAddMcpDrawer(false);
+                setSelectedAgent(ag);
+              }}
+              onOpenRegister={() => {
+                setSelected(null);
+                setSelectedMcp(null);
+                setSelectedAgent(null);
+                setShowPluginBuilder(false);
+                setShowAddMcpDrawer(false);
                 setShowAgentDrawer(true);
               }}
-              onDelete={deleteAgentById}
             />
           )}
 
@@ -1885,16 +1983,255 @@ export function App() {
           })()}
         </main>
 
-        {(selected || selectedMcp || showPluginBuilder || showAgentDrawer) && (
+        {(selected || selectedMcp || selectedAgent || showPluginBuilder || showAgentDrawer || showAddMcpDrawer) && (
           <div
             className="drawer-backdrop"
             onClick={() => {
               setSelected(null);
               setSelectedMcp(null);
+              setSelectedAgent(null);
               setShowPluginBuilder(false);
               setShowAgentDrawer(false);
+              setShowAddMcpDrawer(false);
             }}
           />
+        )}
+
+        {selectedAgent && (
+          <aside className="inspector">
+            <div className="inspector-head">
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, minWidth: 0 }}>
+                <div className="mcp-icon-fallback">{selectedAgent.name.slice(0, 2).toUpperCase()}</div>
+                <div style={{ minWidth: 0 }}>
+                  <h3 className="card-title">{selectedAgent.name}</h3>
+                  <div className="card-slug mono">
+                    {selectedAgent.id} · v{selectedAgent.version}
+                  </div>
+                </div>
+              </div>
+              <button className="btn secondary" onClick={() => setSelectedAgent(null)}>
+                ✕
+              </button>
+            </div>
+            <div className="inspector-body">
+              <p style={{ margin: 0, color: 'var(--ag-ink-2)', fontSize: 13 }}>
+                {selectedAgent.description || 'Registered A2A AgentCard endpoint.'}
+              </p>
+
+              <div>
+                <div className="nav-section-label" style={{ paddingLeft: 0 }}>
+                  Endpoint URL
+                </div>
+                <pre className="code-box">{selectedAgent.url}</pre>
+                <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+                  <a
+                    className="btn secondary"
+                    href={`/api/v1/agents/${encodeURIComponent(selectedAgent.id)}/agent-card.json`}
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{ textDecoration: 'none' }}
+                  >
+                    Open agent-card.json ↗
+                  </a>
+                  <button
+                    className="btn secondary"
+                    onClick={() =>
+                      copyText('agent-card', JSON.stringify(selectedAgent.agentCard, null, 2))
+                    }
+                  >
+                    {copiedKey === 'agent-card' ? 'Copied ✓' : 'Copy AgentCard JSON'}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <div className="nav-section-label" style={{ paddingLeft: 0 }}>
+                  Consumed Skills ({selectedAgent.skills.length})
+                </div>
+                <div className="chips" style={{ marginTop: 6 }}>
+                  {selectedAgent.skills.length === 0 ? (
+                    <span style={{ fontSize: 12, color: 'var(--ag-ink-3)' }}>None linked</span>
+                  ) : (
+                    selectedAgent.skills.map((s) => (
+                      <span className="chip mono" key={s}>
+                        {s}
+                      </span>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <div className="nav-section-label" style={{ paddingLeft: 0 }}>
+                  Consumed MCP Servers ({selectedAgent.mcpServers.length})
+                </div>
+                <div className="chips" style={{ marginTop: 6 }}>
+                  {selectedAgent.mcpServers.length === 0 ? (
+                    <span style={{ fontSize: 12, color: 'var(--ag-ink-3)' }}>None linked</span>
+                  ) : (
+                    selectedAgent.mcpServers.map((m) => (
+                      <span className="chip mcp mono" key={m}>
+                        {m}
+                      </span>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <div className="nav-section-label" style={{ paddingLeft: 0 }}>
+                  A2A AgentCard Document
+                </div>
+                <pre className="code-box" style={{ maxHeight: 220, overflowY: 'auto' }}>
+                  {JSON.stringify(selectedAgent.agentCard, null, 2)}
+                </pre>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginTop: 'auto', paddingTop: 12 }}>
+                {me?.canPublish ? (
+                  <button
+                    className="btn secondary"
+                    onClick={() => {
+                      setAgentImportUrl('');
+                      setAgentName(selectedAgent.name);
+                      setAgentUrl(selectedAgent.url);
+                      setAgentDesc(selectedAgent.description);
+                      setAgentSkills(selectedAgent.skills);
+                      setAgentMcps(selectedAgent.mcpServers);
+                      setSelectedAgent(null);
+                      setShowAgentDrawer(true);
+                    }}
+                  >
+                    Edit Agent
+                  </button>
+                ) : (
+                  <span />
+                )}
+                {me?.isAdmin && (
+                  <button className="btn danger" onClick={() => void deleteAgentById(selectedAgent.id)}>
+                    Delete Agent
+                  </button>
+                )}
+              </div>
+            </div>
+          </aside>
+        )}
+
+        {showAddMcpDrawer && me?.canPublish && (
+          <aside className="inspector">
+            <div className="inspector-head">
+              <div style={{ minWidth: 0 }}>
+                <h3 className="card-title">Add MCP Server</h3>
+                <div className="card-slug mono">Register custom Streamable HTTP / SSE MCP server</div>
+              </div>
+              <button className="btn secondary" onClick={() => setShowAddMcpDrawer(false)}>
+                ✕
+              </button>
+            </div>
+            <div className="inspector-body">
+              <div className="form-field">
+                <label className="nav-section-label" style={{ paddingLeft: 0 }}>Server ID (Canonical Name)</label>
+                <input
+                  className="input mono"
+                  placeholder="e.g. io.example/my-mcp-server"
+                  value={newMcpName}
+                  onChange={(e) => setNewMcpName(e.target.value)}
+                />
+              </div>
+              <div className="form-field">
+                <label className="nav-section-label" style={{ paddingLeft: 0 }}>Display Title</label>
+                <input
+                  className="input"
+                  placeholder="e.g. My MCP Server"
+                  value={newMcpTitle}
+                  onChange={(e) => setNewMcpTitle(e.target.value)}
+                />
+              </div>
+              <div className="form-field">
+                <label className="nav-section-label" style={{ paddingLeft: 0 }}>Remote Endpoint URL</label>
+                <input
+                  className="input mono"
+                  placeholder="https://mcp.example.com/server"
+                  value={newMcpUrl}
+                  onChange={(e) => setNewMcpUrl(e.target.value)}
+                />
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div className="form-field">
+                  <label className="nav-section-label" style={{ paddingLeft: 0 }}>Transport</label>
+                  <select className="input" value={newMcpTransport} onChange={(e) => setNewMcpTransport(e.target.value)}>
+                    <option value="streamable-http">streamable-http</option>
+                    <option value="sse">sse</option>
+                  </select>
+                </div>
+                <div className="form-field">
+                  <label className="nav-section-label" style={{ paddingLeft: 0 }}>Category</label>
+                  <input
+                    className="input"
+                    placeholder="e.g. observability, storage"
+                    value={newMcpCategory}
+                    onChange={(e) => setNewMcpCategory(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div className="form-field">
+                  <label className="nav-section-label" style={{ paddingLeft: 0 }}>Auth</label>
+                  <input
+                    className="input"
+                    placeholder="OAuth 2.1 / Bearer / None"
+                    value={newMcpAuth}
+                    onChange={(e) => setNewMcpAuth(e.target.value)}
+                  />
+                </div>
+                <div className="form-field">
+                  <label className="nav-section-label" style={{ paddingLeft: 0 }}>Owner</label>
+                  <input
+                    className="input"
+                    placeholder="Platform Team"
+                    value={newMcpOwner}
+                    onChange={(e) => setNewMcpOwner(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="form-field">
+                <label className="nav-section-label" style={{ paddingLeft: 0 }}>Icon URL (optional)</label>
+                <input
+                  className="input mono"
+                  placeholder="https://example.com/icon.png"
+                  value={newMcpIconUrl}
+                  onChange={(e) => setNewMcpIconUrl(e.target.value)}
+                />
+              </div>
+              <div className="form-field">
+                <label className="nav-section-label" style={{ paddingLeft: 0 }}>Tags (comma-separated)</label>
+                <input
+                  className="input mono"
+                  placeholder="kubernetes, ops, metrics"
+                  value={newMcpTags}
+                  onChange={(e) => setNewMcpTags(e.target.value)}
+                />
+              </div>
+              <div className="form-field">
+                <label className="nav-section-label" style={{ paddingLeft: 0 }}>Description</label>
+                <textarea
+                  className="textarea"
+                  style={{ minHeight: 72 }}
+                  placeholder="What tools and capabilities does this MCP server expose?"
+                  value={newMcpDesc}
+                  onChange={(e) => setNewMcpDesc(e.target.value)}
+                />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 'auto', paddingTop: 12 }}>
+                <button className="btn secondary" onClick={() => setShowAddMcpDrawer(false)}>
+                  Cancel
+                </button>
+                <button className="btn" disabled={savingNewMcp} onClick={() => void addCustomMcpServer()}>
+                  {savingNewMcp ? 'Saving...' : 'Add MCP Server'}
+                </button>
+              </div>
+            </div>
+          </aside>
         )}
 
         {showAgentDrawer && me?.canPublish && (
@@ -2530,6 +2867,11 @@ export function App() {
                     {selectedMcp.hasOverride && (
                       <button className="btn danger" onClick={() => void resetMcpOverride()}>
                         Reset to Registry
+                      </button>
+                    )}
+                    {selectedMcp.isCustom && me?.isAdmin && (
+                      <button className="btn danger" onClick={() => void deleteCustomMcpServer(selectedMcp.name)}>
+                        Delete Custom MCP
                       </button>
                     )}
                   </div>

@@ -20,6 +20,7 @@ export interface McpCatalogServer {
   toolCategories: string[];
   notes?: string;
   hasOverride: boolean;
+  isCustom?: boolean;
   linkedSkills: string[];
 }
 
@@ -76,12 +77,10 @@ export async function listMcpCatalog(opts: {
     }
   }
 
-  if (!opts.registryUrl) {
-    return { registryUrl: null, servers: [] };
-  }
+  const rawServers = opts.registryUrl ? await fetchRegistryServers(opts.registryUrl) : [];
+  const serversByName = new Map<string, McpCatalogServer>();
 
-  const rawServers = await fetchRegistryServers(opts.registryUrl);
-  const servers: McpCatalogServer[] = rawServers.map((s) => {
+  for (const s of rawServers) {
     const name = s.name || 'unknown';
     const pubMeta = (s._meta?.['io.modelcontextprotocol.registry/publisher-provided'] || {}) as Record<string, unknown>;
     const ov = overrides.get(name);
@@ -91,7 +90,7 @@ export async function listMcpCatalog(opts: {
     const baseTags = Array.isArray(pubMeta.tags) ? pubMeta.tags.map(String) : [];
     const toolCategories = Array.isArray(pubMeta.toolCategories) ? pubMeta.toolCategories.map(String) : [];
 
-    return {
+    serversByName.set(name, {
       name,
       title: ov?.title ?? s.title ?? name.split('/').pop() ?? name,
       description: ov?.description ?? s.description ?? '',
@@ -109,9 +108,33 @@ export async function listMcpCatalog(opts: {
       ...(ov?.notes ? { notes: ov.notes } : {}),
       hasOverride: Boolean(ov),
       linkedSkills: linkedByServer.get(name) || [],
-    };
-  });
+    });
+  }
 
-  servers.sort((a, b) => a.title.localeCompare(b.title));
-  return { registryUrl: opts.registryUrl, servers };
+  // Merge hub-registered custom MCP servers
+  for (const c of opts.storage.listCustomMcpServers()) {
+    const ov = overrides.get(c.name);
+    serversByName.set(c.name, {
+      name: c.name,
+      title: ov?.title ?? c.title,
+      description: ov?.description ?? c.description,
+      version: c.version,
+      ...(c.websiteUrl ? { websiteUrl: c.websiteUrl } : {}),
+      ...(c.iconUrl ? { iconUrl: c.iconUrl } : {}),
+      remoteUrl: c.remoteUrl,
+      transport: c.transport,
+      category: ov?.category ?? c.category,
+      owner: ov?.owner ?? c.owner,
+      auth: c.auth,
+      tags: ov?.tags ?? c.tags,
+      toolCategories: [],
+      ...(ov?.notes ? { notes: ov.notes } : {}),
+      hasOverride: Boolean(ov),
+      isCustom: true,
+      linkedSkills: linkedByServer.get(c.name) || [],
+    });
+  }
+
+  const servers = [...serversByName.values()].sort((a, b) => a.title.localeCompare(b.title));
+  return { registryUrl: opts.registryUrl || null, servers };
 }
