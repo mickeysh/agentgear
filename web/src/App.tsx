@@ -939,16 +939,17 @@ export function App() {
     <div className="app-layout">
       <header className="topnav">
         <div className="brand">
+          <div className="brand-mark">AG</div>
+          <span className="brand-title">agentgear</span>
           <button
             className="icon-toggle-btn"
+            style={{ marginLeft: 4 }}
             onClick={() => setSidebarCollapsed((c) => !c)}
             title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             aria-label="Toggle sidebar"
           >
             <SidebarToggleIcon />
           </button>
-          <div className="brand-mark">AG</div>
-          <span className="brand-title">agentgear</span>
         </div>
 
         <div className="topnav-actions">
