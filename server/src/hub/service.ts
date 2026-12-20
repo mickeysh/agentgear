@@ -423,6 +423,35 @@ export class AgentGearHubService {
     return opts.isPublic;
   }
 
+  async setBulkEntityVisibility(opts: {
+    kind: keyof VisibilityPolicies;
+    ids: readonly string[];
+    isPublic: boolean;
+    actor: string;
+    actorRole: string;
+  }): Promise<{ kind: keyof VisibilityPolicies; updated: number; isPublic: boolean }> {
+    const cleanIds = [...new Set(opts.ids.map((x) => x.trim()).filter(Boolean))];
+    if (cleanIds.length === 0) return { kind: opts.kind, updated: 0, isPublic: opts.isPublic };
+    const policies = await this.getVisibilityPolicies();
+    for (const id of cleanIds) {
+      if (opts.isPublic) {
+        policies[opts.kind][id] = true;
+      } else {
+        delete policies[opts.kind][id];
+      }
+    }
+    await this.storage.setSetting('visibility_policies', policies, opts.actor);
+    await this.storage.recordAudit({
+      actor: opts.actor,
+      actorRole: opts.actorRole,
+      action: `${opts.kind.slice(0, -1)}.bulk_visibility_updated`,
+      targetType: opts.kind.slice(0, -1),
+      targetId: `${cleanIds.length} items`,
+      details: { ids: cleanIds, isPublic: opts.isPublic },
+    });
+    return { kind: opts.kind, updated: cleanIds.length, isPublic: opts.isPublic };
+  }
+
   async canAccessSkill(name: string, caller: CallerIdentity | null | undefined, policies?: VisibilityPolicies): Promise<boolean> {
     const p = policies ?? (await this.getVisibilityPolicies());
     return canAccessVisibility(caller, Boolean(p.skills[name]));

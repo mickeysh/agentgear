@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { BulkActionBar } from './BulkActionBar';
 import { TagFilterBar } from './TagFilterBar';
 
 export interface RegisteredAgent {
@@ -43,6 +44,15 @@ export function AgentsView(props: {
   agents: RegisteredAgent[];
   selectedId?: string | null;
   canPublish: boolean;
+  isAdmin?: boolean;
+  selectedIds?: string[];
+  bulkBusy?: boolean;
+  onToggleSelect?: (id: string) => void;
+  onSelectAll?: (ids: string[]) => void;
+  onClearSelection?: () => void;
+  onBulkMakePublic?: () => void;
+  onBulkMakeInternal?: () => void;
+  onBulkDelete?: () => void;
   onSelect: (agent: RegisteredAgent) => void;
   onOpenRegister: () => void;
 }) {
@@ -97,6 +107,31 @@ export function AgentsView(props: {
         onSelect={setTagFilter}
       />
 
+      {props.canPublish && props.onBulkMakePublic && props.onBulkMakeInternal && props.onSelectAll && props.onClearSelection && (
+        <BulkActionBar
+          selectedCount={props.selectedIds?.length || 0}
+          filteredCount={filtered.length}
+          busy={props.bulkBusy}
+          onSelectAll={() => props.onSelectAll?.(filtered.map((a) => a.id))}
+          onClear={props.onClearSelection}
+          onMakePublic={props.onBulkMakePublic}
+          onMakeInternal={props.onBulkMakeInternal}
+          extraActions={
+            props.isAdmin && props.onBulkDelete ? (
+              <button
+                type="button"
+                className="btn danger"
+                style={{ padding: '5px 11px', fontSize: 12 }}
+                disabled={props.bulkBusy}
+                onClick={props.onBulkDelete}
+              >
+                Delete Selected
+              </button>
+            ) : undefined
+          }
+        />
+      )}
+
       {filtered.length === 0 ? (
         <div className="banner">
           No A2A agents registered yet.
@@ -106,14 +141,26 @@ export function AgentsView(props: {
         </div>
       ) : (
         <div className="skill-grid">
-          {filtered.map((a) => (
+          {filtered.map((a) => {
+            const isChecked = Boolean(props.selectedIds?.includes(a.id));
+            return (
             <article
               key={a.id}
-              className={`card clickable ${props.selectedId === a.id ? 'selected' : ''}`}
+              className={`card clickable ${props.selectedId === a.id ? 'selected' : ''} ${isChecked ? 'bulk-selected' : ''}`}
               onClick={() => props.onSelect(a)}
             >
               <div className="card-head">
-                <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, minWidth: 0 }}>
+                  {props.canPublish && props.onToggleSelect && (
+                    <input
+                      type="checkbox"
+                      className="card-check"
+                      checked={isChecked}
+                      aria-label={`Select ${a.name}`}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={() => props.onToggleSelect?.(a.id)}
+                    />
+                  )}
                   <div className="mcp-icon-fallback">{a.name.slice(0, 2).toUpperCase()}</div>
                   <div style={{ minWidth: 0 }}>
                     <h3 className="card-title">{a.name}</h3>
@@ -151,7 +198,8 @@ export function AgentsView(props: {
                 </div>
               </div>
             </article>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

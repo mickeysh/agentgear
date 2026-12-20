@@ -18,6 +18,7 @@ import {
   type SettingsPayload,
   type UsageAnalytics,
 } from './GovernanceViews';
+import { BulkActionBar } from './BulkActionBar';
 import { SkillDiff } from './SkillDiff';
 import { SkillMarkdown } from './SkillMarkdown';
 import { TagFilterBar } from './TagFilterBar';
@@ -257,6 +258,11 @@ export function App() {
   const [publishingPlugin, setPublishingPlugin] = useState(false);
   const [pluginVerifyMap, setPluginVerifyMap] = useState<Record<string, SignatureVerifyReport>>({});
   const [savingVisibility, setSavingVisibility] = useState(false);
+  const [selectedSkillIds, setSelectedSkillIds] = useState<string[]>([]);
+  const [selectedPluginIds, setSelectedPluginIds] = useState<string[]>([]);
+  const [selectedMcpIds, setSelectedMcpIds] = useState<string[]>([]);
+  const [selectedAgentIds, setSelectedAgentIds] = useState<string[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [mcpCatalog, setMcpCatalog] = useState<McpCatalogServer[]>([]);
   const [drafts, setDrafts] = useState<DraftSkill[]>([]);
   const [analytics, setAnalytics] = useState<UsageAnalytics | null>(null);
@@ -570,6 +576,112 @@ export function App() {
       await refresh();
     } finally {
       setSavingVisibility(false);
+    }
+  };
+
+  const toggleSelection = (setter: React.Dispatch<React.SetStateAction<string[]>>, id: string) => {
+    setter((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const runBulkVisibility = async (
+    kind: 'skills' | 'plugins' | 'mcps' | 'agents',
+    ids: string[],
+    isPublic: boolean,
+    clearFn: () => void
+  ) => {
+    if (ids.length === 0) return;
+    setBulkBusy(true);
+    setStatus(null);
+    try {
+      const res = await fetch('/api/v1/bulk/visibility', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ kind, ids, isPublic }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatus({ kind: 'err', text: data.error || 'Bulk visibility update failed' });
+        return;
+      }
+      setStatus({
+        kind: 'ok',
+        text: `Updated ${data.updated} ${kind} to ${isPublic ? 'Public (everyone)' : 'Internal (Admins & Operators only)'}`,
+      });
+      clearFn();
+      await refresh();
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const runBulkSignSkills = async (ids: string[]) => {
+    const unsigned = catalog.filter((s) => ids.includes(s.name) && !s.signatureDigest);
+    if (unsigned.length === 0) {
+      setStatus({ kind: 'ok', text: 'All selected skills are already signed.' });
+      return;
+    }
+    setBulkBusy(true);
+    setStatus(null);
+    try {
+      let signed = 0;
+      for (const s of unsigned) {
+        const res = await fetch(`/api/v1/skills/${encodeURIComponent(s.name)}/sign`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
+          body: JSON.stringify({ version: s.latestVersion }),
+        });
+        if (res.ok) signed++;
+      }
+      setStatus({ kind: 'ok', text: `Signed ${signed} of ${unsigned.length} unsigned skill(s).` });
+      setSelectedSkillIds([]);
+      await refresh();
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const runBulkDeprecateSkills = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    if (!window.confirm(`Deprecate ${ids.length} selected skill(s)? They will be hidden from the active catalog.`)) return;
+    setBulkBusy(true);
+    setStatus(null);
+    try {
+      let okCount = 0;
+      for (const name of ids) {
+        const res = await fetch(`/api/v1/skills/${encodeURIComponent(name)}/deprecate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
+          body: JSON.stringify({ reason: 'Bulk deprecated via UI' }),
+        });
+        if (res.ok) okCount++;
+      }
+      setStatus({ kind: 'ok', text: `Deprecated ${okCount} skill(s).` });
+      setSelectedSkillIds([]);
+      await refresh();
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const runBulkDeleteAgents = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    if (!window.confirm(`Delete ${ids.length} selected A2A agent(s)?`)) return;
+    setBulkBusy(true);
+    setStatus(null);
+    try {
+      let okCount = 0;
+      for (const id of ids) {
+        const res = await fetch(`/api/v1/agents/${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+          headers: authHeaders(),
+        });
+        if (res.ok) okCount++;
+      }
+      setStatus({ kind: 'ok', text: `Deleted ${okCount} agent(s).` });
+      setSelectedAgentIds([]);
+      await refresh();
+    } finally {
+      setBulkBusy(false);
     }
   };
 
@@ -1413,21 +1525,91 @@ export function App() {
                 onSelect={setSkillTagFilter}
               />
 
+              {me?.canPublish && (
+                <BulkActionBar
+                  selectedCount={selectedSkillIds.length}
+                  filteredCount={filteredCatalog.length}
+                  busy={bulkBusy}
+                  onSelectAll={() => setSelectedSkillIds(filteredCatalog.map((s) => s.name))}
+                  onClear={() => setSelectedSkillIds([])}
+                  onMakePublic={() => void runBulkVisibility('skills', selectedSkillIds, true, () => setSelectedSkillIds([]))}
+                  onMakeInternal={() => void runBulkVisibility('skills', selectedSkillIds, false, () => setSelectedSkillIds([]))}
+                  extraActions={
+                    <>
+                      <button
+                        type="button"
+                        className="btn secondary"
+                        style={{ padding: '5px 11px', fontSize: 12 }}
+                        disabled={bulkBusy}
+                        onClick={() => {
+                          setSelected(null);
+                          setSelectedMcp(null);
+                          setSelectedAgent(null);
+                          setSelectedPlugin(null);
+                          setPluginName('');
+                          setPluginTitle('');
+                          setPluginDesc('');
+                          setPluginSkills([...selectedSkillIds]);
+                          setPluginIsPublic(false);
+                          setShowPluginBuilder(true);
+                        }}
+                      >
+                        📦 Bundle into Plugin
+                      </button>
+                      <button
+                        type="button"
+                        className="btn secondary"
+                        style={{ padding: '5px 11px', fontSize: 12 }}
+                        disabled={bulkBusy}
+                        onClick={() => void runBulkSignSkills(selectedSkillIds)}
+                      >
+                        ✓ Sign Selected
+                      </button>
+                      {me.isAdmin && (
+                        <button
+                          type="button"
+                          className="btn danger"
+                          style={{ padding: '5px 11px', fontSize: 12 }}
+                          disabled={bulkBusy}
+                          onClick={() => void runBulkDeprecateSkills(selectedSkillIds)}
+                        >
+                          Deprecate
+                        </button>
+                      )}
+                    </>
+                  }
+                />
+              )}
+
               {filteredCatalog.length === 0 ? (
                 <div className="banner">No matching published skills found.</div>
               ) : (
                 <div className="skill-grid">
-                  {filteredCatalog.map((s) => (
+                  {filteredCatalog.map((s) => {
+                    const isChecked = selectedSkillIds.includes(s.name);
+                    return (
                     <article
                       key={s.name}
-                      className={`card clickable ${selected?.name === s.name ? 'selected' : ''}`}
+                      className={`card clickable ${selected?.name === s.name ? 'selected' : ''} ${isChecked ? 'bulk-selected' : ''}`}
                       onClick={() => void openSkill(s)}
                     >
                       <div className="card-head">
-                        <div style={{ minWidth: 0 }}>
-                          <h3 className="card-title">{s.title}</h3>
-                          <div className="card-slug mono">
-                            {s.name} · v{s.latestVersion} ({s.versionCount} rev)
+                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, minWidth: 0 }}>
+                          {me?.canPublish && (
+                            <input
+                              type="checkbox"
+                              className="card-check"
+                              checked={isChecked}
+                              aria-label={`Select ${s.title}`}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={() => toggleSelection(setSelectedSkillIds, s.name)}
+                            />
+                          )}
+                          <div style={{ minWidth: 0 }}>
+                            <h3 className="card-title">{s.title}</h3>
+                            <div className="card-slug mono">
+                              {s.name} · v{s.latestVersion} ({s.versionCount} rev)
+                            </div>
                           </div>
                         </div>
                         <div style={{ display: 'flex', gap: 6, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
@@ -1457,7 +1639,8 @@ export function App() {
                         </div>
                       </div>
                     </article>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </>
@@ -1506,6 +1689,18 @@ export function App() {
                 onSelect={setPluginTagFilter}
               />
 
+              {me?.canPublish && (
+                <BulkActionBar
+                  selectedCount={selectedPluginIds.length}
+                  filteredCount={filteredPlugins.length}
+                  busy={bulkBusy}
+                  onSelectAll={() => setSelectedPluginIds(filteredPlugins.map((p) => p.name))}
+                  onClear={() => setSelectedPluginIds([])}
+                  onMakePublic={() => void runBulkVisibility('plugins', selectedPluginIds, true, () => setSelectedPluginIds([]))}
+                  onMakeInternal={() => void runBulkVisibility('plugins', selectedPluginIds, false, () => setSelectedPluginIds([]))}
+                />
+              )}
+
               {filteredPlugins.length === 0 ? (
                 <div className="banner">
                   {plugins.length === 0
@@ -1516,10 +1711,12 @@ export function App() {
                 </div>
               ) : (
                 <div className="skill-grid">
-                  {filteredPlugins.map((p) => (
+                  {filteredPlugins.map((p) => {
+                    const isChecked = selectedPluginIds.includes(p.name);
+                    return (
                       <article
                         key={p.name}
-                        className={`card clickable ${selectedPlugin?.name === p.name ? 'selected' : ''}`}
+                        className={`card clickable ${selectedPlugin?.name === p.name ? 'selected' : ''} ${isChecked ? 'bulk-selected' : ''}`}
                         onClick={() => {
                           setSelected(null);
                           setSelectedMcp(null);
@@ -1531,7 +1728,17 @@ export function App() {
                         }}
                       >
                         <div className="card-head">
-                          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, minWidth: 0 }}>
+                          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, minWidth: 0 }}>
+                            {me?.canPublish && (
+                              <input
+                                type="checkbox"
+                                className="card-check"
+                                checked={isChecked}
+                                aria-label={`Select ${p.title}`}
+                                onClick={(e) => e.stopPropagation()}
+                                onChange={() => toggleSelection(setSelectedPluginIds, p.name)}
+                              />
+                            )}
                             <div className="mcp-icon-fallback">{p.title.slice(0, 2).toUpperCase()}</div>
                             <div style={{ minWidth: 0 }}>
                               <h3 className="card-title">{p.title}</h3>
@@ -1570,7 +1777,8 @@ export function App() {
                           </div>
                         </div>
                       </article>
-                    ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1643,6 +1851,18 @@ export function App() {
                 onSelect={setMcpTagFilter}
               />
 
+              {me?.canPublish && (
+                <BulkActionBar
+                  selectedCount={selectedMcpIds.length}
+                  filteredCount={filteredMcp.length}
+                  busy={bulkBusy}
+                  onSelectAll={() => setSelectedMcpIds(filteredMcp.map((m) => m.name))}
+                  onClear={() => setSelectedMcpIds([])}
+                  onMakePublic={() => void runBulkVisibility('mcps', selectedMcpIds, true, () => setSelectedMcpIds([]))}
+                  onMakeInternal={() => void runBulkVisibility('mcps', selectedMcpIds, false, () => setSelectedMcpIds([]))}
+                />
+              )}
+
               {filteredMcp.length === 0 ? (
                 <div className="banner">
                   {info?.mcpRegistryUrl
@@ -1651,14 +1871,26 @@ export function App() {
                 </div>
               ) : (
                 <div className="skill-grid">
-                  {filteredMcp.map((m) => (
+                  {filteredMcp.map((m) => {
+                    const isChecked = selectedMcpIds.includes(m.name);
+                    return (
                     <article
                       key={m.name}
-                      className={`card clickable ${selectedMcp?.name === m.name ? 'selected' : ''}`}
+                      className={`card clickable ${selectedMcp?.name === m.name ? 'selected' : ''} ${isChecked ? 'bulk-selected' : ''}`}
                       onClick={() => openMcp(m)}
                     >
                       <div className="card-head">
-                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, minWidth: 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, minWidth: 0 }}>
+                          {me?.canPublish && (
+                            <input
+                              type="checkbox"
+                              className="card-check"
+                              checked={isChecked}
+                              aria-label={`Select ${m.title}`}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={() => toggleSelection(setSelectedMcpIds, m.name)}
+                            />
+                          )}
                           {m.iconUrl ? (
                             <img className="mcp-icon" src={m.iconUrl} alt={m.title} />
                           ) : (
@@ -1699,7 +1931,8 @@ export function App() {
                         </div>
                       </div>
                     </article>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </>
@@ -1810,6 +2043,15 @@ export function App() {
               agents={agents}
               selectedId={selectedAgent?.id}
               canPublish={Boolean(me?.canPublish)}
+              isAdmin={Boolean(me?.isAdmin)}
+              selectedIds={selectedAgentIds}
+              bulkBusy={bulkBusy}
+              onToggleSelect={(id) => toggleSelection(setSelectedAgentIds, id)}
+              onSelectAll={(ids) => setSelectedAgentIds(ids)}
+              onClearSelection={() => setSelectedAgentIds([])}
+              onBulkMakePublic={() => void runBulkVisibility('agents', selectedAgentIds, true, () => setSelectedAgentIds([]))}
+              onBulkMakeInternal={() => void runBulkVisibility('agents', selectedAgentIds, false, () => setSelectedAgentIds([]))}
+              onBulkDelete={() => void runBulkDeleteAgents(selectedAgentIds)}
               onSelect={(ag) => {
                 setSelected(null);
                 setSelectedMcp(null);

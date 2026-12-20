@@ -420,6 +420,33 @@ export function createRequestHandler(deps: {
           return;
         }
 
+        if (method === 'POST' && path === '/api/v1/bulk/visibility') {
+          if (!caller.canPublish) {
+            sendJson(res, 403, { error: 'Bulk visibility updates require operator or admin role' });
+            return;
+          }
+          const body = await readJsonBody(req);
+          const kind = body.kind;
+          if (kind !== 'skills' && kind !== 'plugins' && kind !== 'mcps' && kind !== 'agents') {
+            sendJson(res, 400, { error: 'kind must be one of: skills, plugins, mcps, agents' });
+            return;
+          }
+          const ids = Array.isArray(body.ids) ? body.ids.map(String).filter(Boolean) : [];
+          if (ids.length === 0) {
+            sendJson(res, 400, { error: 'ids[] must contain at least one item' });
+            return;
+          }
+          const result = await hub.setBulkEntityVisibility({
+            kind,
+            ids,
+            isPublic: Boolean(body.isPublic),
+            actor: caller.username,
+            actorRole: caller.role,
+          });
+          sendJson(res, 200, result);
+          return;
+        }
+
         if (method === 'GET' && path === '/api/v1/mcp-catalog') {
           const result = await listMcpCatalog({ registryUrl: hub.cfg.mcpRegistryUrl, storage: hub.storage, caller });
           sendJson(res, 200, result);

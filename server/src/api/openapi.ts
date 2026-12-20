@@ -371,6 +371,30 @@ export function buildOpenApiSpec(publicUrl: string): Record<string, unknown> {
           responses: { '200': { description: 'Updated visibility' }, '403': { description: 'Operator or admin role required' }, '404': { description: 'Agent not found' } },
         },
       },
+      '/api/v1/bulk/visibility': {
+        post: {
+          tags: ['Governance'],
+          summary: 'Bulk-update Public/Internal visibility for multiple skills, plugins, MCP servers, or agents',
+          security: [{ BearerAuth: [] }, { SessionCookie: [] }],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['kind', 'ids', 'isPublic'],
+                  properties: {
+                    kind: { type: 'string', enum: ['skills', 'plugins', 'mcps', 'agents'] },
+                    ids: { type: 'array', items: { type: 'string' } },
+                    isPublic: { type: 'boolean' },
+                  },
+                },
+              },
+            },
+          },
+          responses: { '200': { description: 'Bulk visibility update result' }, '403': { description: 'Operator or admin role required' } },
+        },
+      },
       '/api/v1/plugins/{name}/verify': {
         get: {
           tags: ['Plugins'],

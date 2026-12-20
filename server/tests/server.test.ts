@@ -484,6 +484,19 @@ test('MCP server + Hub service end-to-end: save_skill -> promote_skill -> search
     });
     assert.equal((viewerCatAfter.json as { skills: unknown[] }).skills.length, 0);
 
+    // Bulk visibility endpoint toggles multiple items atomically
+    const bulkPub = await callWithHeaders('/api/v1/bulk/visibility', {
+      method: 'POST',
+      headers: { 'x-dev-user': 'op1', 'x-dev-role': 'publishers' },
+      body: { kind: 'skills', ids: ['k8s-pod-triage'], isPublic: true },
+    });
+    assert.equal(bulkPub.status, 200);
+    assert.equal((bulkPub.json as { updated: number; isPublic: boolean }).updated, 1);
+    const viewerCatBulk = await callWithHeaders('/api/v1/catalog', {
+      headers: { 'x-dev-user': 'bob', 'x-dev-role': 'viewer' },
+    });
+    assert.equal((viewerCatBulk.json as { skills: unknown[] }).skills.length, 1);
+
     await storage.close();
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
