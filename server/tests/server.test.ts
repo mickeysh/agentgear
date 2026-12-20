@@ -319,6 +319,34 @@ test('MCP server + Hub service end-to-end: save_skill -> promote_skill -> search
     assert.equal(verJson.server.version, '1.2.3');
     assert.equal(verJson._meta['io.modelcontextprotocol.registry/official'].isLatest, true);
 
+    // 10. Verify Swagger UI (/api/v1) and OpenAPI 3.1 spec (/api/v1/openapi.json)
+    const specRes = await callHandler('/api/v1/openapi.json');
+    assert.equal(specRes.status, 200);
+    const specJson = specRes.json as { openapi: string; paths: Record<string, unknown> };
+    assert.equal(specJson.openapi, '3.1.0');
+    assert.ok(specJson.paths['/api/v1/catalog']);
+    assert.ok(specJson.paths['/v0.1/servers']);
+
+    let swaggerStatus = 0;
+    const swaggerChunks: Buffer[] = [];
+    await handler(
+      { method: 'GET', url: '/api/v1', headers: {} } as IncomingMessage,
+      {
+        writeHead(code: number) {
+          swaggerStatus = code;
+          return this;
+        },
+        setHeader() {
+          return this;
+        },
+        end(body?: string | Buffer) {
+          if (body) swaggerChunks.push(Buffer.isBuffer(body) ? body : Buffer.from(body));
+        },
+      } as unknown as ServerResponse
+    );
+    assert.equal(swaggerStatus, 200);
+    assert.match(Buffer.concat(swaggerChunks).toString('utf8'), /SwaggerUIBundle/);
+
     await storage.close();
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });

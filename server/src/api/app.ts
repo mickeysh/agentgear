@@ -21,6 +21,7 @@ import type { AgentGearHubService, HubEvent } from '../hub/service.js';
 import { buildClaudeHttpMarketplace } from '../marketplace/exporter.js';
 import { listMcpCatalog, toOfficialRegistryEntry } from '../mcp/catalog.js';
 import { handleMcpJsonRpc } from '../mcp/handler.js';
+import { buildOpenApiSpec, renderSwaggerUiHtml } from './openapi.js';
 import type { StoredFileEntry } from '../storage/types.js';
 
 const MIME_TYPES: Record<string, string> = {
@@ -216,6 +217,22 @@ export function createRequestHandler(deps: {
       }
       if (method === 'POST' && path === '/api/v1/auth/logout') {
         auth.handleLogout(res);
+        return;
+      }
+
+      // Interactive Swagger UI & OpenAPI 3.1 spec
+      if (method === 'GET' && (path === '/api/v1' || path === '/api/v1/')) {
+        const html = renderSwaggerUiHtml('/api/v1/openapi.json');
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Length': String(Buffer.byteLength(html)),
+        });
+        res.end(html);
+        return;
+      }
+
+      if (method === 'GET' && path === '/api/v1/openapi.json') {
+        sendJson(res, 200, buildOpenApiSpec(hub.cfg.publicUrl));
         return;
       }
 

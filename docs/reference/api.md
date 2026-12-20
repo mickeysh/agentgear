@@ -22,6 +22,8 @@ Protected by OIDC Bearer JWT (advertised via RFC 9728 `/.well-known/oauth-protec
 ### Catalog, Skills & Supply Chain
 | Method & Path | Access | Description |
 |---|---|---|
+| `GET /api/v1` | Public | Interactive Swagger UI for exploring and testing all endpoints |
+| `GET /api/v1/openapi.json` | Public | OpenAPI 3.1.0 JSON specification |
 | `GET /api/v1/info` | Public | Hub metadata, OCI registry, OIDC login status, signing `keyId` |
 | `GET /api/v1/signing-key` | Public | Active Ed25519 public key PEM & `keyId` |
 | `GET /api/v1/catalog` | Public* | List published skills (`?q=`, `?tag=`) |
