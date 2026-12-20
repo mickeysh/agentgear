@@ -14,6 +14,7 @@ export interface RegisteredAgent {
   owner?: string;
   registeredBy: string;
   updatedAt: string;
+  isPublic?: boolean;
 }
 
 export interface EvalRecordItem {
@@ -98,7 +99,12 @@ export function AgentsView(props: {
                     </div>
                   </div>
                 </div>
-                <span className="pill agent">A2A</span>
+                <div style={{ display: 'flex', gap: 6, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                  <span className={`pill ${a.isPublic ? 'ok' : 'warn'}`}>
+                    {a.isPublic ? '🌐 Public' : '🔒 Internal'}
+                  </span>
+                  <span className="pill agent">A2A</span>
+                </div>
               </div>
               <div className="card-body">
                 <p className="desc">{a.description || 'Registered A2A AgentCard endpoint.'}</p>

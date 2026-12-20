@@ -1,7 +1,8 @@
 /**
  * Official MCP Registry (/v0/servers) federation + local metadata override overlay.
  */
-import type { McpServerOverride, StorageProvider } from '../storage/types.js';
+import type { McpServerOverride, StorageProvider, VisibilityPolicies } from '../storage/types.js';
+import { canAccessVisibility, type CallerIdentity } from '../auth/auth.js';
 
 export interface McpCatalogServer {
   name: string;
@@ -22,6 +23,7 @@ export interface McpCatalogServer {
   hasOverride: boolean;
   isCustom?: boolean;
   linkedSkills: string[];
+  isPublic?: boolean;
 }
 
 interface RawRegistryServer {
@@ -61,6 +63,7 @@ async function fetchRegistryServers(registryUrl: string): Promise<RawRegistrySer
 export async function listMcpCatalog(opts: {
   registryUrl?: string;
   storage: StorageProvider;
+  caller?: CallerIdentity | null;
 }): Promise<{ registryUrl: string | null; servers: McpCatalogServer[] }> {
   const overrides = new Map<string, McpServerOverride>();
   for (const o of await opts.storage.listMcpOverrides()) {
@@ -135,7 +138,15 @@ export async function listMcpCatalog(opts: {
     });
   }
 
-  const servers = [...serversByName.values()].sort((a, b) => a.title.localeCompare(b.title));
+  const savedVis = (await opts.storage.getSetting<Partial<VisibilityPolicies>>('visibility_policies')) || {};
+  const mcpPolicies = savedVis.mcps && typeof savedVis.mcps === 'object' ? savedVis.mcps : {};
+  const allServers = [...serversByName.values()]
+    .map((s) => ({ ...s, isPublic: Boolean(mcpPolicies[s.name]) }))
+    .sort((a, b) => a.title.localeCompare(b.title));
+  const servers =
+    opts.caller === undefined
+      ? allServers
+      : allServers.filter((s) => canAccessVisibility(opts.caller, s.isPublic));
   return { registryUrl: opts.registryUrl || null, servers };
 }
 

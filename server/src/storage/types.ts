@@ -4,9 +4,11 @@
 
 export type CallerRole = 'admin' | 'operator' | 'viewer';
 
-export interface AccessPolicies {
-  skills: Record<string, string[]>;
-  plugins: Record<string, string[]>;
+export interface VisibilityPolicies {
+  skills: Record<string, boolean>;
+  plugins: Record<string, boolean>;
+  mcps: Record<string, boolean>;
+  agents: Record<string, boolean>;
 }
 
 export interface HubRuntimeSettings {
@@ -82,6 +84,7 @@ export interface RegisteredAgentRecord {
   registeredBy: string;
   createdAt: string;
   updatedAt: string;
+  isPublic?: boolean;
 }
 
 export interface EvalRecord {
@@ -149,7 +152,7 @@ export interface PublishedSkillRelease {
   signatureDigest?: string;
   signedBy?: string;
   signedAt?: string;
-  allowedGroups?: string[];
+  isPublic?: boolean;
 }
 
 export interface CatalogEntry {
@@ -169,7 +172,7 @@ export interface CatalogEntry {
   signatureDigest?: string;
   signedBy?: string;
   signedAt?: string;
-  allowedGroups?: string[];
+  isPublic?: boolean;
 }
 
 export interface PublishedPluginBundle {
@@ -189,7 +192,7 @@ export interface PublishedPluginBundle {
   signatureDigest?: string;
   signedBy?: string;
   signedAt?: string;
-  allowedGroups?: string[];
+  isPublic?: boolean;
 }
 
 export interface CustomMcpServerRecord {

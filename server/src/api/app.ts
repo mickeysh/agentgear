@@ -116,7 +116,8 @@ export function createRequestHandler(deps: {
       }
 
       if (method === 'GET' && (path === '/v0/servers' || path === '/v0.1/servers')) {
-        const { servers } = await listMcpCatalog({ registryUrl: hub.cfg.mcpRegistryUrl, storage: hub.storage });
+        const caller = await auth.resolve(req);
+        const { servers } = await listMcpCatalog({ registryUrl: hub.cfg.mcpRegistryUrl, storage: hub.storage, caller });
         const search = (url.searchParams.get('search') || '').trim().toLowerCase();
         const limit = Math.min(200, Math.max(1, Number.parseInt(url.searchParams.get('limit') || '100', 10) || 100));
         const filtered = search
@@ -134,9 +135,10 @@ export function createRequestHandler(deps: {
 
       const regVerMatch = path.match(/^\/v0(?:\.1)?\/servers\/([^/]+)\/versions(?:\/([^/]+))?$/);
       if (method === 'GET' && regVerMatch) {
+        const caller = await auth.resolve(req);
         const serverName = decodeURIComponent(regVerMatch[1]);
         const reqVersion = regVerMatch[2] ? decodeURIComponent(regVerMatch[2]) : null;
-        const { servers } = await listMcpCatalog({ registryUrl: hub.cfg.mcpRegistryUrl, storage: hub.storage });
+        const { servers } = await listMcpCatalog({ registryUrl: hub.cfg.mcpRegistryUrl, storage: hub.storage, caller });
         const found = servers.find((s) => s.name === serverName);
         if (!found) {
           sendJson(res, 404, { error: `MCP server "${serverName}" not found` });
@@ -188,11 +190,11 @@ export function createRequestHandler(deps: {
         const skillRelease = await hub.storage.getReleaseByDigest(digest);
         const pluginRelease = skillRelease ? null : await hub.storage.getPluginByDigest(digest);
         if (skillRelease && !(await hub.canAccessSkill(skillRelease.name, caller))) {
-          sendJson(res, 403, { error: 'Forbidden: skill is restricted to specific groups' });
+          sendJson(res, 403, { error: 'Forbidden: skill is restricted to operators and admins' });
           return;
         }
         if (pluginRelease && !(await hub.canAccessPlugin(pluginRelease, caller))) {
-          sendJson(res, 403, { error: 'Forbidden: plugin bundle is restricted to specific groups' });
+          sendJson(res, 403, { error: 'Forbidden: plugin bundle is restricted to operators and admins' });
           return;
         }
         const cached = await hub.getOrBuildArchiveByDigest(digest);
@@ -273,7 +275,8 @@ export function createRequestHandler(deps: {
       }
 
       if (runtimeSettings.publicCatalog && method === 'GET' && path === '/api/v1/mcp-catalog') {
-        const result = await listMcpCatalog({ registryUrl: hub.cfg.mcpRegistryUrl, storage: hub.storage });
+        const caller = await auth.resolve(req);
+        const result = await listMcpCatalog({ registryUrl: hub.cfg.mcpRegistryUrl, storage: hub.storage, caller });
         sendJson(res, 200, result);
         return;
       }
@@ -297,12 +300,18 @@ export function createRequestHandler(deps: {
           return;
         }
         if (path === '/api/v1/agents') {
+          const caller = await auth.resolve(req);
           const query = url.searchParams.get('q') || undefined;
-          sendJson(res, 200, { agents: await hub.listAgents({ query }) });
+          sendJson(res, 200, { agents: await hub.listAgents({ query }, caller) });
           return;
         }
         const cardMatch = path.match(/^\/api\/v1\/agents\/([a-z0-9-]+)\/agent-card\.json$/);
         if (cardMatch) {
+          const caller = await auth.resolve(req);
+          if (!(await hub.canAccessAgent(cardMatch[1], caller))) {
+            sendJson(res, 403, { error: 'Forbidden: agent is restricted to operators and admins' });
+            return;
+          }
           const ag = await hub.getAgent(cardMatch[1]);
           sendJson(res, ag ? 200 : 404, ag ? ag.agentCard : { error: 'Agent not found' });
           return;
@@ -311,7 +320,7 @@ export function createRequestHandler(deps: {
         if (evalsMatch) {
           const caller = await auth.resolve(req);
           if (!(await hub.canAccessSkill(evalsMatch[1], caller))) {
-            sendJson(res, 403, { error: 'Forbidden: skill is restricted to specific groups' });
+            sendJson(res, 403, { error: 'Forbidden: skill is restricted to operators and admins' });
             return;
           }
           sendJson(res, 200, { evals: await hub.listSkillEvals(evalsMatch[1]) });
@@ -319,7 +328,7 @@ export function createRequestHandler(deps: {
         }
         if (path === '/api/v1/graph') {
           const caller = await auth.resolve(req);
-          const mcpRes = await listMcpCatalog({ registryUrl: hub.cfg.mcpRegistryUrl, storage: hub.storage }).catch(() => ({ servers: [] }));
+          const mcpRes = await listMcpCatalog({ registryUrl: hub.cfg.mcpRegistryUrl, storage: hub.storage, caller }).catch(() => ({ servers: [] }));
           sendJson(res, 200, await hub.buildDependencyGraph(mcpRes.servers, caller));
           return;
         }
@@ -327,7 +336,7 @@ export function createRequestHandler(deps: {
         if (verifySkillMatch) {
           const caller = await auth.resolve(req);
           if (!(await hub.canAccessSkill(verifySkillMatch[1], caller))) {
-            sendJson(res, 403, { error: 'Forbidden: skill is restricted to specific groups' });
+            sendJson(res, 403, { error: 'Forbidden: skill is restricted to operators and admins' });
             return;
           }
           const version = url.searchParams.get('version') || undefined;
@@ -341,7 +350,7 @@ export function createRequestHandler(deps: {
           const version = url.searchParams.get('version') || undefined;
           const plugin = await hub.storage.getPlugin(verifyPluginMatch[1], version);
           if (plugin && !(await hub.canAccessPlugin(plugin, caller))) {
-            sendJson(res, 403, { error: 'Forbidden: plugin bundle is restricted to specific groups' });
+            sendJson(res, 403, { error: 'Forbidden: plugin bundle is restricted to operators and admins' });
             return;
           }
           const report = await hub.verifyPluginRelease(verifyPluginMatch[1], version);
@@ -352,7 +361,7 @@ export function createRequestHandler(deps: {
         if (versionsMatch) {
           const caller = await auth.resolve(req);
           if (!(await hub.canAccessSkill(versionsMatch[1], caller))) {
-            sendJson(res, 403, { error: 'Forbidden: skill is restricted to specific groups' });
+            sendJson(res, 403, { error: 'Forbidden: skill is restricted to operators and admins' });
             return;
           }
           sendJson(res, 200, { name: versionsMatch[1], versions: await hub.listVersions(versionsMatch[1]) });
@@ -362,7 +371,7 @@ export function createRequestHandler(deps: {
         if (fileMatch) {
           const caller = await auth.resolve(req);
           if (!(await hub.canAccessSkill(fileMatch[1], caller))) {
-            sendJson(res, 403, { error: 'Forbidden: skill is restricted to specific groups' });
+            sendJson(res, 403, { error: 'Forbidden: skill is restricted to operators and admins' });
             return;
           }
           const version = url.searchParams.get('version') || undefined;
@@ -374,9 +383,9 @@ export function createRequestHandler(deps: {
           if (decodeURIComponent(fileMatch[2]) === 'SKILL.md') {
             hub.recordUsage({ eventType: 'skill_read', skillName: fileMatch[1], client: 'web-or-api' });
           }
-          const allowedGroups = await hub.getSkillAllowedGroups(fileMatch[1]);
+          const isPublic = await hub.isEntityPublic('skills', fileMatch[1]);
           sendJson(res, 200, {
-            release: { ...loaded.release, allowedGroups },
+            release: { ...loaded.release, isPublic },
             files: loaded.files,
             content: loaded.content.toString('utf8'),
           });
@@ -412,7 +421,7 @@ export function createRequestHandler(deps: {
         }
 
         if (method === 'GET' && path === '/api/v1/mcp-catalog') {
-          const result = await listMcpCatalog({ registryUrl: hub.cfg.mcpRegistryUrl, storage: hub.storage });
+          const result = await listMcpCatalog({ registryUrl: hub.cfg.mcpRegistryUrl, storage: hub.storage, caller });
           sendJson(res, 200, result);
           return;
         }
@@ -445,16 +454,56 @@ export function createRequestHandler(deps: {
             tags: Array.isArray(body.tags) ? body.tags.map(String).filter(Boolean) : [],
             createdBy: caller.username,
           });
+          const isPublic =
+            typeof body.isPublic === 'boolean'
+              ? await hub.setEntityVisibility({
+                  kind: 'mcps',
+                  id: saved.name,
+                  isPublic: body.isPublic,
+                  actor: caller.username,
+                  actorRole: caller.role,
+                })
+              : await hub.isEntityPublic('mcps', saved.name);
           await hub.storage.recordAudit({
             actor: caller.username,
             actorRole: caller.role,
             action: 'mcp.server_added',
             targetType: 'mcp_server',
             targetId: saved.name,
-            details: { remoteUrl: saved.remoteUrl },
+            details: { remoteUrl: saved.remoteUrl, isPublic },
           });
-          sendJson(res, 201, { server: saved });
+          sendJson(res, 201, { server: { ...saved, isPublic } });
           return;
+        }
+
+        const mcpVisMatch = path.match(/^\/api\/v1\/mcp-catalog\/(.+)\/visibility$/);
+        if (mcpVisMatch) {
+          const serverName = decodeURIComponent(mcpVisMatch[1]);
+          if (method === 'GET') {
+            if (!caller.canPublish && !(await hub.canAccessMcp(serverName, caller))) {
+              sendJson(res, 403, { error: 'Forbidden: MCP server is restricted to operators and admins' });
+              return;
+            }
+            sendJson(res, 200, { name: serverName, isPublic: await hub.isEntityPublic('mcps', serverName) });
+            return;
+          }
+          if (method === 'PUT') {
+            if (!caller.canPublish) {
+              sendJson(res, 403, { error: 'Updating MCP visibility requires operator or admin role' });
+              return;
+            }
+            const body = await readJsonBody(req);
+            const isPublic = Boolean(body.isPublic);
+            const saved = await hub.setEntityVisibility({
+              kind: 'mcps',
+              id: serverName,
+              isPublic,
+              actor: caller.username,
+              actorRole: caller.role,
+            });
+            sendJson(res, 200, { name: serverName, isPublic: saved });
+            return;
+          }
         }
 
         const mcpOverrideMatch = path.match(/^\/api\/v1\/mcp-catalog\/(.+)$/);
@@ -559,16 +608,16 @@ export function createRequestHandler(deps: {
             version: typeof body.version === 'string' ? body.version.trim() : undefined,
             skills,
             tags: Array.isArray(body.tags) ? body.tags.map(String) : undefined,
-            allowedGroups: Array.isArray(body.allowedGroups) ? body.allowedGroups.map(String) : undefined,
+            isPublic: typeof body.isPublic === 'boolean' ? body.isPublic : undefined,
             publishedBy: caller.username,
           });
           sendJson(res, 201, { plugin });
           return;
         }
 
-        const pluginAccessMatch = path.match(/^\/api\/v1\/plugins\/([a-z0-9-]+)\/access$/);
-        if (pluginAccessMatch) {
-          const pluginName = pluginAccessMatch[1];
+        const pluginVisMatch = path.match(/^\/api\/v1\/plugins\/([a-z0-9-]+)\/visibility$/);
+        if (pluginVisMatch) {
+          const pluginName = pluginVisMatch[1];
           if (method === 'GET') {
             const plugin = await hub.storage.getPlugin(pluginName);
             if (!plugin) {
@@ -576,15 +625,15 @@ export function createRequestHandler(deps: {
               return;
             }
             if (!caller.canPublish && !(await hub.canAccessPlugin(plugin, caller))) {
-              sendJson(res, 403, { error: 'Forbidden: plugin bundle is restricted to specific groups' });
+              sendJson(res, 403, { error: 'Forbidden: plugin bundle is restricted to operators and admins' });
               return;
             }
-            sendJson(res, 200, { name: pluginName, allowedGroups: await hub.getPluginAllowedGroups(pluginName) });
+            sendJson(res, 200, { name: pluginName, isPublic: await hub.isEntityPublic('plugins', pluginName) });
             return;
           }
           if (method === 'PUT') {
             if (!caller.canPublish) {
-              sendJson(res, 403, { error: 'Updating plugin access control requires operator or admin role' });
+              sendJson(res, 403, { error: 'Updating plugin visibility requires operator or admin role' });
               return;
             }
             const plugin = await hub.storage.getPlugin(pluginName);
@@ -593,21 +642,21 @@ export function createRequestHandler(deps: {
               return;
             }
             const body = await readJsonBody(req);
-            const groups = Array.isArray(body.allowedGroups) ? body.allowedGroups.map(String) : [];
-            const saved = await hub.setPluginAllowedGroups({
-              name: pluginName,
-              allowedGroups: groups,
+            const saved = await hub.setEntityVisibility({
+              kind: 'plugins',
+              id: pluginName,
+              isPublic: Boolean(body.isPublic),
               actor: caller.username,
               actorRole: caller.role,
             });
-            sendJson(res, 200, { name: pluginName, allowedGroups: saved });
+            sendJson(res, 200, { name: pluginName, isPublic: saved });
             return;
           }
         }
 
-        const skillAccessMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/access$/);
-        if (skillAccessMatch) {
-          const skillName = skillAccessMatch[1];
+        const skillVisMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/visibility$/);
+        if (skillVisMatch) {
+          const skillName = skillVisMatch[1];
           if (method === 'GET') {
             const release = await hub.storage.getRelease(skillName);
             if (!release) {
@@ -615,15 +664,15 @@ export function createRequestHandler(deps: {
               return;
             }
             if (!caller.canPublish && !(await hub.canAccessSkill(skillName, caller))) {
-              sendJson(res, 403, { error: 'Forbidden: skill is restricted to specific groups' });
+              sendJson(res, 403, { error: 'Forbidden: skill is restricted to operators and admins' });
               return;
             }
-            sendJson(res, 200, { name: skillName, allowedGroups: await hub.getSkillAllowedGroups(skillName) });
+            sendJson(res, 200, { name: skillName, isPublic: await hub.isEntityPublic('skills', skillName) });
             return;
           }
           if (method === 'PUT') {
             if (!caller.canPublish) {
-              sendJson(res, 403, { error: 'Updating skill access control requires operator or admin role' });
+              sendJson(res, 403, { error: 'Updating skill visibility requires operator or admin role' });
               return;
             }
             const release = await hub.storage.getRelease(skillName);
@@ -632,14 +681,14 @@ export function createRequestHandler(deps: {
               return;
             }
             const body = await readJsonBody(req);
-            const groups = Array.isArray(body.allowedGroups) ? body.allowedGroups.map(String) : [];
-            const saved = await hub.setSkillAllowedGroups({
-              name: skillName,
-              allowedGroups: groups,
+            const saved = await hub.setEntityVisibility({
+              kind: 'skills',
+              id: skillName,
+              isPublic: Boolean(body.isPublic),
               actor: caller.username,
               actorRole: caller.role,
             });
-            sendJson(res, 200, { name: skillName, allowedGroups: saved });
+            sendJson(res, 200, { name: skillName, isPublic: saved });
             return;
           }
         }
@@ -649,7 +698,7 @@ export function createRequestHandler(deps: {
           const version = url.searchParams.get('version') || undefined;
           const plugin = await hub.storage.getPlugin(verifyPluginMatch[1], version);
           if (plugin && !(await hub.canAccessPlugin(plugin, caller))) {
-            sendJson(res, 403, { error: 'Forbidden: plugin bundle is restricted to specific groups' });
+            sendJson(res, 403, { error: 'Forbidden: plugin bundle is restricted to operators and admins' });
             return;
           }
           const report = await hub.verifyPluginRelease(verifyPluginMatch[1], version);
@@ -660,7 +709,7 @@ export function createRequestHandler(deps: {
         const verifySkillMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/verify$/);
         if (method === 'GET' && verifySkillMatch) {
           if (!(await hub.canAccessSkill(verifySkillMatch[1], caller))) {
-            sendJson(res, 403, { error: 'Forbidden: skill is restricted to specific groups' });
+            sendJson(res, 403, { error: 'Forbidden: skill is restricted to operators and admins' });
             return;
           }
           const version = url.searchParams.get('version') || undefined;
@@ -689,7 +738,7 @@ export function createRequestHandler(deps: {
         const versionsMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/versions$/);
         if (method === 'GET' && versionsMatch) {
           if (!(await hub.canAccessSkill(versionsMatch[1], caller))) {
-            sendJson(res, 403, { error: 'Forbidden: skill is restricted to specific groups' });
+            sendJson(res, 403, { error: 'Forbidden: skill is restricted to operators and admins' });
             return;
           }
           sendJson(res, 200, { name: versionsMatch[1], versions: await hub.listVersions(versionsMatch[1]) });
@@ -699,7 +748,7 @@ export function createRequestHandler(deps: {
         const fileMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/files\/(.+)$/);
         if (method === 'GET' && fileMatch) {
           if (!(await hub.canAccessSkill(fileMatch[1], caller))) {
-            sendJson(res, 403, { error: 'Forbidden: skill is restricted to specific groups' });
+            sendJson(res, 403, { error: 'Forbidden: skill is restricted to operators and admins' });
             return;
           }
           const version = url.searchParams.get('version') || undefined;
@@ -711,9 +760,9 @@ export function createRequestHandler(deps: {
           if (decodeURIComponent(fileMatch[2]) === 'SKILL.md') {
             hub.recordUsage({ eventType: 'skill_read', skillName: fileMatch[1], client: 'web-or-api' });
           }
-          const allowedGroups = await hub.getSkillAllowedGroups(fileMatch[1]);
+          const isPublic = await hub.isEntityPublic('skills', fileMatch[1]);
           sendJson(res, 200, {
-            release: { ...loaded.release, allowedGroups },
+            release: { ...loaded.release, isPublic },
             files: loaded.files,
             content: loaded.content.toString('utf8'),
           });
@@ -741,7 +790,7 @@ export function createRequestHandler(deps: {
             sourceRevision: typeof body.sourceRevision === 'string' ? body.sourceRevision : undefined,
             tags: Array.isArray(body.tags) ? body.tags.map(String) : undefined,
             mcpServers: Array.isArray(body.mcpServers) ? body.mcpServers.map(String) : undefined,
-            allowedGroups: Array.isArray(body.allowedGroups) ? body.allowedGroups.map(String) : undefined,
+            isPublic: typeof body.isPublic === 'boolean' ? body.isPublic : undefined,
           });
           sendJson(res, 201, { release });
           return;
@@ -966,7 +1015,7 @@ export function createRequestHandler(deps: {
 
         if (method === 'GET' && path === '/api/v1/agents') {
           const query = url.searchParams.get('q') || undefined;
-          sendJson(res, 200, { agents: await hub.listAgents({ query }) });
+          sendJson(res, 200, { agents: await hub.listAgents({ query }, caller) });
           return;
         }
 
@@ -987,11 +1036,51 @@ export function createRequestHandler(deps: {
             mcpServers: Array.isArray(body.mcpServers) ? body.mcpServers.map(String) : undefined,
             tags: Array.isArray(body.tags) ? body.tags.map(String) : undefined,
             owner: typeof body.owner === 'string' ? body.owner : undefined,
+            isPublic: typeof body.isPublic === 'boolean' ? body.isPublic : undefined,
             registeredBy: caller.username,
             actorRole: caller.role,
           });
           sendJson(res, 201, { agent });
           return;
+        }
+
+        const agentVisMatch = path.match(/^\/api\/v1\/agents\/([a-z0-9-]+)\/visibility$/);
+        if (agentVisMatch) {
+          const agentId = agentVisMatch[1];
+          if (method === 'GET') {
+            const ag = await hub.getAgent(agentId);
+            if (!ag) {
+              sendJson(res, 404, { error: 'Agent not found' });
+              return;
+            }
+            if (!caller.canPublish && !(await hub.canAccessAgent(agentId, caller))) {
+              sendJson(res, 403, { error: 'Forbidden: agent is restricted to operators and admins' });
+              return;
+            }
+            sendJson(res, 200, { id: agentId, isPublic: Boolean(ag.isPublic) });
+            return;
+          }
+          if (method === 'PUT') {
+            if (!caller.canPublish) {
+              sendJson(res, 403, { error: 'Updating agent visibility requires operator or admin role' });
+              return;
+            }
+            const ag = await hub.getAgent(agentId);
+            if (!ag) {
+              sendJson(res, 404, { error: 'Agent not found' });
+              return;
+            }
+            const body = await readJsonBody(req);
+            const saved = await hub.setEntityVisibility({
+              kind: 'agents',
+              id: agentId,
+              isPublic: Boolean(body.isPublic),
+              actor: caller.username,
+              actorRole: caller.role,
+            });
+            sendJson(res, 200, { id: agentId, isPublic: saved });
+            return;
+          }
         }
 
         const agentDelMatch = path.match(/^\/api\/v1\/agents\/([a-z0-9-]+)$/);
@@ -1007,13 +1096,17 @@ export function createRequestHandler(deps: {
 
         const authCardMatch = path.match(/^\/api\/v1\/agents\/([a-z0-9-]+)\/agent-card\.json$/);
         if (method === 'GET' && authCardMatch) {
+          if (!(await hub.canAccessAgent(authCardMatch[1], caller))) {
+            sendJson(res, 403, { error: 'Forbidden: agent is restricted to operators and admins' });
+            return;
+          }
           const ag = await hub.getAgent(authCardMatch[1]);
           sendJson(res, ag ? 200 : 404, ag ? ag.agentCard : { error: 'Agent not found' });
           return;
         }
 
         if (method === 'GET' && path === '/api/v1/graph') {
-          const mcpRes = await listMcpCatalog({ registryUrl: hub.cfg.mcpRegistryUrl, storage: hub.storage }).catch(() => ({ servers: [] }));
+          const mcpRes = await listMcpCatalog({ registryUrl: hub.cfg.mcpRegistryUrl, storage: hub.storage, caller }).catch(() => ({ servers: [] }));
           sendJson(res, 200, await hub.buildDependencyGraph(mcpRes.servers, caller));
           return;
         }
@@ -1022,7 +1115,7 @@ export function createRequestHandler(deps: {
         if (skillEvalsMatch) {
           if (method === 'GET') {
             if (!(await hub.canAccessSkill(skillEvalsMatch[1], caller))) {
-              sendJson(res, 403, { error: 'Forbidden: skill is restricted to specific groups' });
+              sendJson(res, 403, { error: 'Forbidden: skill is restricted to operators and admins' });
               return;
             }
             sendJson(res, 200, { evals: await hub.listSkillEvals(skillEvalsMatch[1]) });

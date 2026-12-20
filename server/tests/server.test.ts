@@ -199,10 +199,10 @@ test('MCP server + Hub service end-to-end: save_skill -> promote_skill -> search
     assert.equal(promoted.release.version, '1.0.0');
     assert.match(promoted.release.digest, /^sha256:[0-9a-f]{64}$/);
 
-    // 5. Search, load, and read bundled resource via MCP
+    // 5. Search, load, and read bundled resource via MCP (as operator/publisher since newly published skills default to Internal)
     const searchResp = (await handleMcpJsonRpc(
       { id: 6, method: 'tools/call', params: { name: 'search_skills', arguments: { query: 'OOMKilled' } } },
-      regularUser,
+      publisher,
       hub
     )) as { result: { content: Array<{ text: string }> } };
     const searchData = JSON.parse(searchResp.result.content[0].text);
@@ -215,7 +215,7 @@ test('MCP server + Hub service end-to-end: save_skill -> promote_skill -> search
         method: 'tools/call',
         params: { name: 'read_skill_resource', arguments: { name: 'k8s-pod-triage', path: 'references/exit-codes.md', version: '1.0.0' } },
       },
-      regularUser,
+      publisher,
       hub
     )) as { result: { content: Array<{ text: string }> } };
     assert.equal(resResp.result.content[0].text, '137 = OOMKilled\n');
@@ -234,16 +234,15 @@ test('MCP server + Hub service end-to-end: save_skill -> promote_skill -> search
     for (const meta of ['.claude-plugin/marketplace.json', '.cursor-plugin/marketplace.json', '.grok-plugin/marketplace.json']) {
       assert.equal(existsSync(join(mirrorDir, meta)), true, `missing ${meta}`);
       const parsed = JSON.parse(readFileSync(join(mirrorDir, meta), 'utf8'));
-      assert.equal(parsed.plugins[0].source, './skills/k8s-pod-triage');
+      // Internal skills are omitted from the unauthenticated static mirror until made public
+      assert.equal(parsed.plugins.length, 0);
     }
-    assert.equal(existsSync(join(mirrorDir, 'skills/k8s-pod-triage/SKILL.md')), true);
-    assert.equal(existsSync(join(mirrorDir, 'skills/k8s-pod-triage/references/exit-codes.md')), true);
 
     // 7. Verify APS §13 Ed25519 DSSE signature via OCI 1.1 Referrers & MCP verify_skill_signature
     assert.ok(promoted.release.signatureDigest, 'promoted skill should be auto-signed');
     const verifyResp = (await handleMcpJsonRpc(
       { id: 8, method: 'tools/call', params: { name: 'verify_skill_signature', arguments: { name: 'k8s-pod-triage' } } },
-      regularUser,
+      publisher,
       hub
     )) as { result: { content: Array<{ text: string }> } };
     const verifyData = JSON.parse(verifyResp.result.content[0].text);
@@ -268,7 +267,7 @@ test('MCP server + Hub service end-to-end: save_skill -> promote_skill -> search
 
     const listPluginsResp = (await handleMcpJsonRpc(
       { id: 9, method: 'tools/call', params: { name: 'list_plugins', arguments: {} } },
-      regularUser,
+      publisher,
       hub
     )) as { result: { content: Array<{ text: string }> } };
     assert.equal(JSON.parse(listPluginsResp.result.content[0].text).plugins.length, 1);
@@ -322,7 +321,7 @@ test('MCP server + Hub service end-to-end: save_skill -> promote_skill -> search
     // 9b. Verify list_mcp_servers tool on /mcp & auto-bundled .mcp.json in Claude plugin .zip archive
     const listMcpResp = (await handleMcpJsonRpc(
       { id: 10, method: 'tools/call', params: { name: 'list_mcp_servers', arguments: { query: 'k8s' } } },
-      regularUser,
+      publisher,
       hub
     )) as { result: { content: Array<{ text: string }> } };
     const listMcpData = JSON.parse(listMcpResp.result.content[0].text);
@@ -360,7 +359,7 @@ test('MCP server + Hub service end-to-end: save_skill -> promote_skill -> search
     assert.equal(swaggerStatus, 200);
     assert.match(Buffer.concat(swaggerChunks).toString('utf8'), /SwaggerUIBundle/);
 
-    // 11. Verify group-based access control (allowedGroups) across REST, MCP, and Marketplace
+    // 11. Verify Public vs Internal visibility (default = Admins & Operators only; isPublic=true = everyone)
     const callWithHeaders = async (urlPath: string, opts?: { method?: string; headers?: Record<string, string>; body?: unknown }) => {
       let status = 0;
       const chunks: Buffer[] = [];
@@ -396,35 +395,31 @@ test('MCP server + Hub service end-to-end: save_skill -> promote_skill -> search
       return { status, json, raw };
     };
 
-    // Restrict k8s-pod-triage to group "platform-eng"
-    const setAcc = await callWithHeaders('/api/v1/skills/k8s-pod-triage/access', {
-      method: 'PUT',
-      headers: { 'x-dev-user': 'admin1', 'x-dev-role': 'admin' },
-      body: { allowedGroups: ['platform-eng'] },
-    });
-    assert.equal(setAcc.status, 200);
-    assert.deepEqual((setAcc.json as { allowedGroups: string[] }).allowedGroups, ['platform-eng']);
-
-    // Viewer outside "platform-eng" cannot see skill in catalog, marketplace, files, archive, or MCP
-    const viewerCat = await callWithHeaders('/api/v1/catalog', {
+    // By default (isPublic=false): viewer cannot see skill, plugin, or MCP server
+    const viewerCatDefault = await callWithHeaders('/api/v1/catalog', {
       headers: { 'x-dev-user': 'bob', 'x-dev-role': 'viewer' },
     });
-    assert.equal((viewerCat.json as { skills: Array<{ name: string }> }).skills.length, 0);
+    assert.equal((viewerCatDefault.json as { skills: unknown[] }).skills.length, 0);
 
-    const viewerFile = await callWithHeaders('/api/v1/skills/k8s-pod-triage/files/SKILL.md', {
+    const viewerFileDefault = await callWithHeaders('/api/v1/skills/k8s-pod-triage/files/SKILL.md', {
       headers: { 'x-dev-user': 'bob', 'x-dev-role': 'viewer' },
     });
-    assert.equal(viewerFile.status, 403);
+    assert.equal(viewerFileDefault.status, 403);
 
-    const viewerMkt = await callWithHeaders('/marketplace/claude/.claude-plugin/marketplace.json', {
+    const viewerMktDefault = await callWithHeaders('/marketplace/claude/.claude-plugin/marketplace.json', {
       headers: { 'x-dev-user': 'bob', 'x-dev-role': 'viewer' },
     });
-    assert.equal((viewerMkt.json as { plugins: unknown[] }).plugins.length, 0);
+    assert.equal((viewerMktDefault.json as { plugins: unknown[] }).plugins.length, 0);
 
-    const viewerZip = await callWithHeaders(`/marketplace/archives/${encodeURIComponent(promoted.release.digest)}.zip`, {
+    const viewerZipDefault = await callWithHeaders(`/marketplace/archives/${encodeURIComponent(promoted.release.digest)}.zip`, {
       headers: { 'x-dev-user': 'bob', 'x-dev-role': 'viewer' },
     });
-    assert.equal(viewerZip.status, 403);
+    assert.equal(viewerZipDefault.status, 403);
+
+    const viewerRegDefault = await callWithHeaders('/v0.1/servers', {
+      headers: { 'x-dev-user': 'bob', 'x-dev-role': 'viewer' },
+    });
+    assert.equal((viewerRegDefault.json as { servers: unknown[] }).servers.length, 0);
 
     const mcpDenied = (await handleMcpJsonRpc(
       { id: 11, method: 'tools/call', params: { name: 'load_skill', arguments: { name: 'k8s-pod-triage', scope: 'shared' } } },
@@ -434,37 +429,60 @@ test('MCP server + Hub service end-to-end: save_skill -> promote_skill -> search
     assert.equal(mcpDenied.result.isError, true);
     assert.match(mcpDenied.result.content[0].text, /Forbidden/);
 
-    // Member of "/platform-eng" (Keycloak-style path) CAN view catalog, read SKILL.md, and download archive
-    const memberCat = await callWithHeaders('/api/v1/catalog', {
-      headers: { 'x-dev-user': 'carol', 'x-dev-role': '/platform-eng' },
+    // Operator CAN see internal skills and MCPs by default
+    const opCat = await callWithHeaders('/api/v1/catalog', {
+      headers: { 'x-dev-user': 'op1', 'x-dev-role': 'publishers' },
     });
-    assert.equal((memberCat.json as { skills: Array<{ name: string; allowedGroups: string[] }> }).skills.length, 1);
-    assert.deepEqual(
-      (memberCat.json as { skills: Array<{ name: string; allowedGroups: string[] }> }).skills[0].allowedGroups,
-      ['platform-eng']
-    );
+    assert.equal((opCat.json as { skills: Array<{ name: string; isPublic: boolean }> }).skills.length, 1);
+    assert.equal((opCat.json as { skills: Array<{ name: string; isPublic: boolean }> }).skills[0].isPublic, false);
 
-    const memberFile = await callWithHeaders('/api/v1/skills/k8s-pod-triage/files/SKILL.md', {
-      headers: { 'x-dev-user': 'carol', 'x-dev-role': '/platform-eng' },
-    });
-    assert.equal(memberFile.status, 200);
-
-    const memberZip = await callWithHeaders(`/marketplace/archives/${encodeURIComponent(promoted.release.digest)}.zip`, {
-      headers: { 'x-dev-user': 'carol', 'x-dev-role': '/platform-eng' },
-    });
-    assert.equal(memberZip.status, 200);
-
-    // Clear restriction -> viewer can access again
-    const clearAcc = await callWithHeaders('/api/v1/skills/k8s-pod-triage/access', {
+    // Operator marks skill + MCP server as public -> viewer can now view, read, and download
+    const makeSkillPub = await callWithHeaders('/api/v1/skills/k8s-pod-triage/visibility', {
       method: 'PUT',
-      headers: { 'x-dev-user': 'admin1', 'x-dev-role': 'admin' },
-      body: { allowedGroups: [] },
+      headers: { 'x-dev-user': 'op1', 'x-dev-role': 'publishers' },
+      body: { isPublic: true },
     });
-    assert.equal(clearAcc.status, 200);
+    assert.equal(makeSkillPub.status, 200);
+    assert.equal((makeSkillPub.json as { isPublic: boolean }).isPublic, true);
+
+    const makeMcpPub = await callWithHeaders(`/api/v1/mcp-catalog/${encodeURIComponent('com.example/k8s-mcp')}/visibility`, {
+      method: 'PUT',
+      headers: { 'x-dev-user': 'op1', 'x-dev-role': 'publishers' },
+      body: { isPublic: true },
+    });
+    assert.equal(makeMcpPub.status, 200);
+
+    const viewerCatPub = await callWithHeaders('/api/v1/catalog', {
+      headers: { 'x-dev-user': 'bob', 'x-dev-role': 'viewer' },
+    });
+    assert.equal((viewerCatPub.json as { skills: unknown[] }).skills.length, 1);
+
+    const viewerFilePub = await callWithHeaders('/api/v1/skills/k8s-pod-triage/files/SKILL.md', {
+      headers: { 'x-dev-user': 'bob', 'x-dev-role': 'viewer' },
+    });
+    assert.equal(viewerFilePub.status, 200);
+
+    const viewerZipPub = await callWithHeaders(`/marketplace/archives/${encodeURIComponent(promoted.release.digest)}.zip`, {
+      headers: { 'x-dev-user': 'bob', 'x-dev-role': 'viewer' },
+    });
+    assert.equal(viewerZipPub.status, 200);
+
+    const viewerRegPub = await callWithHeaders('/v0.1/servers', {
+      headers: { 'x-dev-user': 'bob', 'x-dev-role': 'viewer' },
+    });
+    assert.equal((viewerRegPub.json as { servers: unknown[] }).servers.length, 1);
+
+    // Toggle back to internal -> viewer denied again
+    const makeSkillInt = await callWithHeaders('/api/v1/skills/k8s-pod-triage/visibility', {
+      method: 'PUT',
+      headers: { 'x-dev-user': 'op1', 'x-dev-role': 'publishers' },
+      body: { isPublic: false },
+    });
+    assert.equal(makeSkillInt.status, 200);
     const viewerCatAfter = await callWithHeaders('/api/v1/catalog', {
       headers: { 'x-dev-user': 'bob', 'x-dev-role': 'viewer' },
     });
-    assert.equal((viewerCatAfter.json as { skills: Array<{ name: string }> }).skills.length, 1);
+    assert.equal((viewerCatAfter.json as { skills: unknown[] }).skills.length, 0);
 
     await storage.close();
   } finally {

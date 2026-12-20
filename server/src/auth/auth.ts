@@ -24,38 +24,18 @@ export interface CallerIdentity {
   authType: 'oidc' | 'service' | 'dev';
 }
 
-export function normalizeAllowedGroups(groups?: readonly string[] | null): string[] {
-  if (!Array.isArray(groups)) return [];
-  return [...new Set(groups.map((g) => String(g).trim().toLowerCase()).filter(Boolean))];
-}
-
 /**
- * Returns true if the caller is permitted to view/download/use a resource restricted to `allowedGroups`.
- * - Empty `allowedGroups` => open to everyone (including anonymous when publicCatalog=true).
- * - Non-empty `allowedGroups` => requires an authenticated caller who is either `admin`
- *   or a member of at least one listed group (matching full path, stripped leading slash, or leaf name).
+ * Returns true if the caller is permitted to view/download/use a resource.
+ * - `isPublic === true` => open to everyone (including viewers and anonymous callers).
+ * - `isPublic !== true` (default) => restricted to admins and operators (`caller.canPublish`).
  */
-export function canAccessGroups(
+export function canAccessVisibility(
   caller: CallerIdentity | null | undefined,
-  allowedGroups?: readonly string[] | null
+  isPublic?: boolean
 ): boolean {
-  const required = normalizeAllowedGroups(allowedGroups);
-  if (required.length === 0) return true;
+  if (isPublic) return true;
   if (!caller) return false;
-  if (caller.isAdmin) return true;
-  const callerGroups = new Set(
-    caller.groups.flatMap((g) => {
-      const lower = g.trim().toLowerCase();
-      if (!lower) return [];
-      const stripped = lower.replace(/^\/+/, '');
-      const leaf = stripped.includes('/') ? stripped.slice(stripped.lastIndexOf('/') + 1) : stripped;
-      return [lower, stripped, leaf];
-    })
-  );
-  return required.some((req) => {
-    const stripped = req.replace(/^\/+/, '');
-    return callerGroups.has(req) || callerGroups.has(stripped);
-  });
+  return caller.canPublish;
 }
 
 interface JwksKey extends JsonWebKey {

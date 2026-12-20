@@ -31,7 +31,6 @@ import {
 } from '@agentgear/core';
 import type { AgentGearConfig } from '../config.js';
 import type {
-  AccessPolicies,
   AuditLogEntry,
   CallerRole,
   CatalogEntry,
@@ -47,8 +46,9 @@ import type {
   StoredFileEntry,
   StoredServiceToken,
   UsageAnalyticsSummary,
+  VisibilityPolicies,
 } from '../storage/types.js';
-import { canAccessGroups, normalizeAllowedGroups, type CallerIdentity } from '../auth/auth.js';
+import { canAccessVisibility, type CallerIdentity } from '../auth/auth.js';
 import { syncMarketplaceMirrorDir } from '../marketplace/exporter.js';
 import { buildZipBuffer } from '../marketplace/zip.js';
 import { listMcpCatalog } from '../mcp/catalog.js';
@@ -61,7 +61,7 @@ export interface PublishPluginInput {
   skills: string[];
   mcpServers?: Array<{ id: string; url?: string }>;
   tags?: string[];
-  allowedGroups?: string[];
+  isPublic?: boolean;
   publishedBy: string;
 }
 
@@ -74,7 +74,7 @@ export interface PublishSkillInput {
   sourceRevision?: string;
   tags?: string[];
   mcpServers?: string[];
-  allowedGroups?: string[];
+  isPublic?: boolean;
 }
 
 export interface HubEvent {
@@ -381,105 +381,87 @@ export class AgentGearHubService {
     return { signed, failed, total: catalog.length };
   }
 
-  // ---- Group-Based Access Control (Skills & Plugin Bundles) ----
+  // ---- Visibility Control (Internal: Admins & Operators only vs Public: Everyone) ----
 
-  async getAccessPolicies(): Promise<AccessPolicies> {
-    const saved = await this.storage.getSetting<Partial<AccessPolicies>>('access_policies');
+  async getVisibilityPolicies(): Promise<VisibilityPolicies> {
+    const saved = await this.storage.getSetting<Partial<VisibilityPolicies>>('visibility_policies');
     return {
       skills: saved?.skills && typeof saved.skills === 'object' ? { ...saved.skills } : {},
       plugins: saved?.plugins && typeof saved.plugins === 'object' ? { ...saved.plugins } : {},
+      mcps: saved?.mcps && typeof saved.mcps === 'object' ? { ...saved.mcps } : {},
+      agents: saved?.agents && typeof saved.agents === 'object' ? { ...saved.agents } : {},
     };
   }
 
-  async getSkillAllowedGroups(name: string): Promise<string[]> {
-    const policies = await this.getAccessPolicies();
-    return normalizeAllowedGroups(policies.skills[name]);
+  async isEntityPublic(kind: keyof VisibilityPolicies, id: string, policies?: VisibilityPolicies): Promise<boolean> {
+    const p = policies ?? (await this.getVisibilityPolicies());
+    return Boolean(p[kind][id]);
   }
 
-  async getPluginAllowedGroups(name: string): Promise<string[]> {
-    const policies = await this.getAccessPolicies();
-    return normalizeAllowedGroups(policies.plugins[name]);
-  }
-
-  async setSkillAllowedGroups(opts: {
-    name: string;
-    allowedGroups: readonly string[];
+  async setEntityVisibility(opts: {
+    kind: keyof VisibilityPolicies;
+    id: string;
+    isPublic: boolean;
     actor: string;
     actorRole: string;
-  }): Promise<string[]> {
-    const normalized = normalizeAllowedGroups(opts.allowedGroups);
-    const policies = await this.getAccessPolicies();
-    if (normalized.length === 0) {
-      delete policies.skills[opts.name];
+  }): Promise<boolean> {
+    const policies = await this.getVisibilityPolicies();
+    if (opts.isPublic) {
+      policies[opts.kind][opts.id] = true;
     } else {
-      policies.skills[opts.name] = normalized;
+      delete policies[opts.kind][opts.id];
     }
-    await this.storage.setSetting('access_policies', policies, opts.actor);
+    await this.storage.setSetting('visibility_policies', policies, opts.actor);
     await this.storage.recordAudit({
       actor: opts.actor,
       actorRole: opts.actorRole,
-      action: 'skill.access_updated',
-      targetType: 'skill',
-      targetId: opts.name,
-      details: { allowedGroups: normalized },
+      action: `${opts.kind.slice(0, -1)}.visibility_updated`,
+      targetType: opts.kind.slice(0, -1),
+      targetId: opts.id,
+      details: { isPublic: opts.isPublic },
     });
-    return normalized;
+    return opts.isPublic;
   }
 
-  async setPluginAllowedGroups(opts: {
-    name: string;
-    allowedGroups: readonly string[];
-    actor: string;
-    actorRole: string;
-  }): Promise<string[]> {
-    const normalized = normalizeAllowedGroups(opts.allowedGroups);
-    const policies = await this.getAccessPolicies();
-    if (normalized.length === 0) {
-      delete policies.plugins[opts.name];
-    } else {
-      policies.plugins[opts.name] = normalized;
-    }
-    await this.storage.setSetting('access_policies', policies, opts.actor);
-    await this.storage.recordAudit({
-      actor: opts.actor,
-      actorRole: opts.actorRole,
-      action: 'plugin.access_updated',
-      targetType: 'plugin',
-      targetId: opts.name,
-      details: { allowedGroups: normalized },
-    });
-    return normalized;
-  }
-
-  async canAccessSkill(name: string, caller: CallerIdentity | null | undefined, policies?: AccessPolicies): Promise<boolean> {
-    const p = policies ?? (await this.getAccessPolicies());
-    return canAccessGroups(caller, p.skills[name]);
+  async canAccessSkill(name: string, caller: CallerIdentity | null | undefined, policies?: VisibilityPolicies): Promise<boolean> {
+    const p = policies ?? (await this.getVisibilityPolicies());
+    return canAccessVisibility(caller, Boolean(p.skills[name]));
   }
 
   async canAccessPlugin(
     plugin: Pick<PublishedPluginBundle, 'name' | 'skills'>,
     caller: CallerIdentity | null | undefined,
-    policies?: AccessPolicies
+    policies?: VisibilityPolicies
   ): Promise<boolean> {
-    const p = policies ?? (await this.getAccessPolicies());
-    if (!canAccessGroups(caller, p.plugins[plugin.name])) return false;
+    const p = policies ?? (await this.getVisibilityPolicies());
+    if (!canAccessVisibility(caller, Boolean(p.plugins[plugin.name]))) return false;
     for (const sk of plugin.skills) {
-      if (!canAccessGroups(caller, p.skills[sk])) return false;
+      if (!canAccessVisibility(caller, Boolean(p.skills[sk]))) return false;
     }
     return true;
+  }
+
+  async canAccessMcp(name: string, caller: CallerIdentity | null | undefined, policies?: VisibilityPolicies): Promise<boolean> {
+    const p = policies ?? (await this.getVisibilityPolicies());
+    return canAccessVisibility(caller, Boolean(p.mcps[name]));
+  }
+
+  async canAccessAgent(id: string, caller: CallerIdentity | null | undefined, policies?: VisibilityPolicies): Promise<boolean> {
+    const p = policies ?? (await this.getVisibilityPolicies());
+    return canAccessVisibility(caller, Boolean(p.agents[id]));
   }
 
   async listCatalog(
     opts?: { query?: string; tag?: string; includeDeprecated?: boolean },
     caller?: CallerIdentity | null
   ): Promise<CatalogEntry[]> {
-    const [items, policies] = await Promise.all([this.storage.listCatalog(opts), this.getAccessPolicies()]);
+    const [items, policies] = await Promise.all([this.storage.listCatalog(opts), this.getVisibilityPolicies()]);
     const enriched = items.map((item) => ({
       ...item,
-      allowedGroups: normalizeAllowedGroups(policies.skills[item.name]),
+      isPublic: Boolean(policies.skills[item.name]),
     }));
     if (caller === undefined) return enriched;
-    return enriched.filter((item) => canAccessGroups(caller, item.allowedGroups));
+    return enriched.filter((item) => canAccessVisibility(caller, item.isPublic));
   }
 
   async deprecateSkill(opts: { name: string; version?: string; deprecated: boolean; actor: string; actorRole: string; reason?: string }): Promise<number> {
@@ -499,12 +481,18 @@ export class AgentGearHubService {
 
   // ---- A2A AgentCard Registry ----
 
-  listAgents(opts?: { query?: string }): Promise<RegisteredAgentRecord[]> {
-    return this.storage.listAgents(opts);
+  async listAgents(opts?: { query?: string }, caller?: CallerIdentity | null): Promise<RegisteredAgentRecord[]> {
+    const [agents, policies] = await Promise.all([this.storage.listAgents(opts), this.getVisibilityPolicies()]);
+    const enriched = agents.map((a) => ({ ...a, isPublic: Boolean(policies.agents[a.id]) }));
+    if (caller === undefined) return enriched;
+    return enriched.filter((a) => canAccessVisibility(caller, a.isPublic));
   }
 
-  getAgent(id: string): Promise<RegisteredAgentRecord | null> {
-    return this.storage.getAgent(id);
+  async getAgent(id: string): Promise<RegisteredAgentRecord | null> {
+    const ag = await this.storage.getAgent(id);
+    if (!ag) return null;
+    const isPublic = await this.isEntityPublic('agents', ag.id);
+    return { ...ag, isPublic };
   }
 
   async registerAgent(input: {
@@ -518,6 +506,7 @@ export class AgentGearHubService {
     mcpServers?: string[];
     tags?: string[];
     owner?: string;
+    isPublic?: boolean;
     registeredBy: string;
     actorRole: string;
   }): Promise<RegisteredAgentRecord> {
@@ -584,13 +573,25 @@ export class AgentGearHubService {
       registeredBy: input.registeredBy,
     });
 
+    if (input.isPublic !== undefined) {
+      saved.isPublic = await this.setEntityVisibility({
+        kind: 'agents',
+        id: saved.id,
+        isPublic: Boolean(input.isPublic),
+        actor: input.registeredBy,
+        actorRole: input.actorRole,
+      });
+    } else {
+      saved.isPublic = await this.isEntityPublic('agents', saved.id);
+    }
+
     await this.storage.recordAudit({
       actor: input.registeredBy,
       actorRole: input.actorRole,
       action: 'agent.registered',
       targetType: 'agent',
       targetId: saved.id,
-      details: { url: saved.url, imported: Boolean(input.importUrl) },
+      details: { url: saved.url, imported: Boolean(input.importUrl), isPublic: saved.isPublic },
     });
 
     return saved;
@@ -738,7 +739,7 @@ export class AgentGearHubService {
       }
     }
 
-    const agents = await this.storage.listAgents();
+    const agents = await this.listAgents({}, caller);
     for (const a of agents) {
       addNode(`agent:${a.id}`, 'agent', a.name, `v${a.version}`);
       const agentSkillSet = new Set(a.skills);
@@ -946,15 +947,16 @@ export class AgentGearHubService {
     };
 
     await this.storage.recordRelease(release);
-    if (input.allowedGroups !== undefined) {
-      release.allowedGroups = await this.setSkillAllowedGroups({
-        name: release.name,
-        allowedGroups: input.allowedGroups,
+    if (input.isPublic !== undefined) {
+      release.isPublic = await this.setEntityVisibility({
+        kind: 'skills',
+        id: release.name,
+        isPublic: Boolean(input.isPublic),
         actor: input.publishedBy,
         actorRole: 'operator',
       });
     } else {
-      release.allowedGroups = await this.getSkillAllowedGroups(release.name);
+      release.isPublic = await this.isEntityPublic('skills', release.name);
     }
     await this.storage.recordAudit({
       actor: input.publishedBy,
@@ -962,7 +964,7 @@ export class AgentGearHubService {
       action: 'skill.published',
       targetType: 'skill',
       targetId: `${release.name}:${release.version}`,
-      details: { digest: release.digest, signed: Boolean(release.signatureDigest), allowedGroups: release.allowedGroups },
+      details: { digest: release.digest, signed: Boolean(release.signatureDigest), isPublic: release.isPublic },
     });
 
     if (this.cfg.marketplaceMirrorDir) {
@@ -1233,10 +1235,10 @@ export class AgentGearHubService {
   // ---- APS §10 Multi-Skill Plugin Bundles (`application/vnd.agentpackage.plugin.v1`) ----
 
   async listPlugins(opts?: { query?: string }, caller?: CallerIdentity | null): Promise<PublishedPluginBundle[]> {
-    const [plugins, policies] = await Promise.all([this.storage.listPlugins(opts), this.getAccessPolicies()]);
+    const [plugins, policies] = await Promise.all([this.storage.listPlugins(opts), this.getVisibilityPolicies()]);
     const enriched = plugins.map((p) => ({
       ...p,
-      allowedGroups: normalizeAllowedGroups(policies.plugins[p.name]),
+      isPublic: Boolean(policies.plugins[p.name]),
     }));
     if (caller === undefined) return enriched;
     const filtered: PublishedPluginBundle[] = [];
@@ -1353,15 +1355,16 @@ export class AgentGearHubService {
     };
 
     await this.storage.recordPlugin(plugin);
-    if (input.allowedGroups !== undefined) {
-      plugin.allowedGroups = await this.setPluginAllowedGroups({
-        name: plugin.name,
-        allowedGroups: input.allowedGroups,
+    if (input.isPublic !== undefined) {
+      plugin.isPublic = await this.setEntityVisibility({
+        kind: 'plugins',
+        id: plugin.name,
+        isPublic: Boolean(input.isPublic),
         actor: input.publishedBy,
         actorRole: 'operator',
       });
     } else {
-      plugin.allowedGroups = await this.getPluginAllowedGroups(plugin.name);
+      plugin.isPublic = await this.isEntityPublic('plugins', plugin.name);
     }
     await this.storage.recordAudit({
       actor: input.publishedBy,
@@ -1369,7 +1372,7 @@ export class AgentGearHubService {
       action: 'plugin.published',
       targetType: 'plugin',
       targetId: `${plugin.name}:${plugin.version}`,
-      details: { skills: plugin.skills, digest: plugin.digest, allowedGroups: plugin.allowedGroups },
+      details: { skills: plugin.skills, digest: plugin.digest, isPublic: plugin.isPublic },
     });
     this.events.emit('hub', {
       type: 'plugin.published',

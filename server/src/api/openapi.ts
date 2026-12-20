@@ -124,7 +124,7 @@ export function buildOpenApiSpec(publicUrl: string): Record<string, unknown> {
                     origin: { type: 'string', enum: ['git', 'runtime'] },
                     tags: { type: 'array', items: { type: 'string' } },
                     mcpServers: { type: 'array', items: { type: 'string' } },
-                    allowedGroups: { type: 'array', items: { type: 'string' }, description: 'Restrict visibility/download/use to specific OIDC/LDAP groups (empty = everyone)' },
+                    isPublic: { type: 'boolean', description: 'When true, visible to everyone; when false (default), restricted to admins and operators' },
                   },
                 },
               },
@@ -133,17 +133,17 @@ export function buildOpenApiSpec(publicUrl: string): Record<string, unknown> {
           responses: { '201': { description: 'Published release' }, '403': { description: 'Operator or admin role required' } },
         },
       },
-      '/api/v1/skills/{name}/access': {
+      '/api/v1/skills/{name}/visibility': {
         get: {
           tags: ['Skills'],
-          summary: 'Get group-based access restrictions (allowedGroups) for a skill',
+          summary: 'Get visibility (isPublic) for a skill',
           security: [{ BearerAuth: [] }, { SessionCookie: [] }],
           parameters: [{ name: 'name', in: 'path', required: true, schema: { type: 'string' } }],
-          responses: { '200': { description: 'Allowed groups list' }, '403': { description: 'Forbidden' }, '404': { description: 'Skill not found' } },
+          responses: { '200': { description: 'Visibility status' }, '403': { description: 'Forbidden' }, '404': { description: 'Skill not found' } },
         },
         put: {
           tags: ['Skills'],
-          summary: 'Configure group-based access restrictions (allowedGroups) for a skill (empty = everyone)',
+          summary: 'Set visibility for a skill (isPublic: true = everyone, false = admins & operators only)',
           security: [{ BearerAuth: [] }, { SessionCookie: [] }],
           parameters: [{ name: 'name', in: 'path', required: true, schema: { type: 'string' } }],
           requestBody: {
@@ -152,15 +152,13 @@ export function buildOpenApiSpec(publicUrl: string): Record<string, unknown> {
               'application/json': {
                 schema: {
                   type: 'object',
-                  required: ['allowedGroups'],
-                  properties: {
-                    allowedGroups: { type: 'array', items: { type: 'string' }, example: ['platform-eng', 'sre'] },
-                  },
+                  required: ['isPublic'],
+                  properties: { isPublic: { type: 'boolean' } },
                 },
               },
             },
           },
-          responses: { '200': { description: 'Updated allowed groups' }, '403': { description: 'Operator or admin role required' }, '404': { description: 'Skill not found' } },
+          responses: { '200': { description: 'Updated visibility' }, '403': { description: 'Operator or admin role required' }, '404': { description: 'Skill not found' } },
         },
       },
       '/api/v1/skills/{name}/versions': {
@@ -280,7 +278,7 @@ export function buildOpenApiSpec(publicUrl: string): Record<string, unknown> {
                     version: { type: 'string' },
                     skills: { type: 'array', items: { type: 'string' } },
                     tags: { type: 'array', items: { type: 'string' } },
-                    allowedGroups: { type: 'array', items: { type: 'string' }, description: 'Restrict visibility/download/use to specific OIDC/LDAP groups (empty = everyone)' },
+                    isPublic: { type: 'boolean', description: 'When true, visible to everyone; when false (default), restricted to admins and operators' },
                   },
                 },
               },
@@ -289,17 +287,17 @@ export function buildOpenApiSpec(publicUrl: string): Record<string, unknown> {
           responses: { '201': { description: 'Published plugin bundle' } },
         },
       },
-      '/api/v1/plugins/{name}/access': {
+      '/api/v1/plugins/{name}/visibility': {
         get: {
           tags: ['Plugins'],
-          summary: 'Get group-based access restrictions (allowedGroups) for a plugin bundle',
+          summary: 'Get visibility (isPublic) for a plugin bundle',
           security: [{ BearerAuth: [] }, { SessionCookie: [] }],
           parameters: [{ name: 'name', in: 'path', required: true, schema: { type: 'string' } }],
-          responses: { '200': { description: 'Allowed groups list' }, '403': { description: 'Forbidden' }, '404': { description: 'Plugin not found' } },
+          responses: { '200': { description: 'Visibility status' }, '403': { description: 'Forbidden' }, '404': { description: 'Plugin not found' } },
         },
         put: {
           tags: ['Plugins'],
-          summary: 'Configure group-based access restrictions (allowedGroups) for a plugin bundle (empty = everyone)',
+          summary: 'Set visibility for a plugin bundle (isPublic: true = everyone, false = admins & operators only)',
           security: [{ BearerAuth: [] }, { SessionCookie: [] }],
           parameters: [{ name: 'name', in: 'path', required: true, schema: { type: 'string' } }],
           requestBody: {
@@ -308,15 +306,69 @@ export function buildOpenApiSpec(publicUrl: string): Record<string, unknown> {
               'application/json': {
                 schema: {
                   type: 'object',
-                  required: ['allowedGroups'],
-                  properties: {
-                    allowedGroups: { type: 'array', items: { type: 'string' }, example: ['platform-eng', 'sre'] },
-                  },
+                  required: ['isPublic'],
+                  properties: { isPublic: { type: 'boolean' } },
                 },
               },
             },
           },
-          responses: { '200': { description: 'Updated allowed groups' }, '403': { description: 'Operator or admin role required' }, '404': { description: 'Plugin not found' } },
+          responses: { '200': { description: 'Updated visibility' }, '403': { description: 'Operator or admin role required' }, '404': { description: 'Plugin not found' } },
+        },
+      },
+      '/api/v1/mcp-catalog/{name}/visibility': {
+        get: {
+          tags: ['MCP Catalog'],
+          summary: 'Get visibility (isPublic) for an MCP server',
+          security: [{ BearerAuth: [] }, { SessionCookie: [] }],
+          parameters: [{ name: 'name', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: { '200': { description: 'Visibility status' }, '403': { description: 'Forbidden' } },
+        },
+        put: {
+          tags: ['MCP Catalog'],
+          summary: 'Set visibility for an MCP server (isPublic: true = everyone, false = admins & operators only)',
+          security: [{ BearerAuth: [] }, { SessionCookie: [] }],
+          parameters: [{ name: 'name', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['isPublic'],
+                  properties: { isPublic: { type: 'boolean' } },
+                },
+              },
+            },
+          },
+          responses: { '200': { description: 'Updated visibility' }, '403': { description: 'Operator or admin role required' } },
+        },
+      },
+      '/api/v1/agents/{id}/visibility': {
+        get: {
+          tags: ['Agents'],
+          summary: 'Get visibility (isPublic) for a registered A2A agent',
+          security: [{ BearerAuth: [] }, { SessionCookie: [] }],
+          parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: { '200': { description: 'Visibility status' }, '403': { description: 'Forbidden' }, '404': { description: 'Agent not found' } },
+        },
+        put: {
+          tags: ['Agents'],
+          summary: 'Set visibility for an A2A agent (isPublic: true = everyone, false = admins & operators only)',
+          security: [{ BearerAuth: [] }, { SessionCookie: [] }],
+          parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['isPublic'],
+                  properties: { isPublic: { type: 'boolean' } },
+                },
+              },
+            },
+          },
+          responses: { '200': { description: 'Updated visibility' }, '403': { description: 'Operator or admin role required' }, '404': { description: 'Agent not found' } },
         },
       },
       '/api/v1/plugins/{name}/verify': {

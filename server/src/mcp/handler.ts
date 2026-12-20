@@ -197,7 +197,7 @@ export async function handleMcpJsonRpc(
         digest: c.digest,
         tags: c.tags,
         mcpServers: c.mcpServers,
-        ...(c.allowedGroups && c.allowedGroups.length > 0 ? { allowedGroups: c.allowedGroups } : {}),
+        isPublic: Boolean(c.isPublic),
       }));
 
       const qLower = query?.trim().toLowerCase();
@@ -253,7 +253,7 @@ export async function handleMcpJsonRpc(
       }
 
       if (!(await hub.canAccessSkill(name, caller))) {
-        return ok(id, toolText(`Forbidden: skill "${name}" is restricted to specific groups`, true));
+        return ok(id, toolText(`Forbidden: skill "${name}" is restricted to operators and admins`, true));
       }
       const loaded = await hub.readPublishedSkillFile(name, 'SKILL.md', version);
       if (!loaded) return ok(id, toolText(`Published skill "${name}" not found`, true));
@@ -293,7 +293,7 @@ export async function handleMcpJsonRpc(
       }
 
       if (!(await hub.canAccessSkill(name, caller))) {
-        return ok(id, toolText(`Forbidden: skill "${name}" is restricted to specific groups`, true));
+        return ok(id, toolText(`Forbidden: skill "${name}" is restricted to operators and admins`, true));
       }
       const loaded = await hub.readPublishedSkillFile(name, relPath, version);
       if (!loaded) return ok(id, toolText(`Resource "${relPath}" not found in skill "${name}"`, true));
@@ -353,7 +353,7 @@ export async function handleMcpJsonRpc(
       const version = typeof args.version === 'string' ? args.version : undefined;
       if (!name) return ok(id, toolText('Missing required argument: name', true));
       if (!(await hub.canAccessSkill(name, caller))) {
-        return ok(id, toolText(`Forbidden: skill "${name}" is restricted to specific groups`, true));
+        return ok(id, toolText(`Forbidden: skill "${name}" is restricted to operators and admins`, true));
       }
       const report = await hub.verifySkillRelease(name, version);
       return ok(id, toolText(JSON.stringify(report, null, 2)));
@@ -361,13 +361,13 @@ export async function handleMcpJsonRpc(
 
     if (toolName === 'list_agents') {
       const query = typeof args.query === 'string' ? args.query : undefined;
-      return ok(id, toolText(JSON.stringify({ agents: await hub.listAgents({ query }) }, null, 2)));
+      return ok(id, toolText(JSON.stringify({ agents: await hub.listAgents({ query }, caller) }, null, 2)));
     }
 
     if (toolName === 'list_mcp_servers') {
       const query = typeof args.query === 'string' ? args.query.trim().toLowerCase() : '';
       const category = typeof args.category === 'string' ? args.category.trim().toLowerCase() : '';
-      const { servers } = await listMcpCatalog({ registryUrl: hub.cfg.mcpRegistryUrl, storage: hub.storage });
+      const { servers } = await listMcpCatalog({ registryUrl: hub.cfg.mcpRegistryUrl, storage: hub.storage, caller });
       const filtered = servers.filter((s) => {
         if (category && (s.category || '').toLowerCase() !== category) return false;
         if (query) {
