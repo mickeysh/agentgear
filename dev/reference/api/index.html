@@ -1086,7 +1086,7 @@
 <tr>
 <td><code>GET /api/v1/openapi.json</code></td>
 <td>Public</td>
-<td>OpenAPI 3.1.0 JSON specification</td>
+<td>OpenAPI 3.1.0 JSON specification (<code>48</code> paths)</td>
 </tr>
 <tr>
 <td><code>GET /api/v1/info</code></td>
@@ -1138,6 +1138,11 @@
 <td>Admin</td>
 <td>Deprecate a skill (or <code>/restore</code> to un-deprecate)</td>
 </tr>
+<tr>
+<td><code>GET / PUT /api/v1/skills/:name/visibility</code></td>
+<td>Auth / Operator+</td>
+<td>Get or toggle <code>isPublic</code> visibility (<code>false</code> = Admins &amp; Operators only, <code>true</code> = everyone)</td>
+</tr>
 </tbody>
 </table>
 <h3 id="plugin-bundles-mcp-catalog-a2a-agents-graph">Plugin Bundles, MCP Catalog, A2A Agents &amp; Graph<a class="headerlink" href="#plugin-bundles-mcp-catalog-a2a-agents-graph" title="Permanent link">&para;</a></h3>
@@ -1156,6 +1161,11 @@
 <td>List or publish signed APS <code>plugin.v1</code> multi-skill bundles</td>
 </tr>
 <tr>
+<td><code>GET / PUT /api/v1/plugins/:name/visibility</code></td>
+<td>Auth / Operator+</td>
+<td>Get or toggle <code>isPublic</code> visibility for a plugin bundle</td>
+</tr>
+<tr>
 <td><code>GET /api/v1/plugins/:name/verify</code></td>
 <td>Public*</td>
 <td>Live cryptographic verification of a plugin bundle</td>
@@ -1164,6 +1174,11 @@
 <td><code>GET / POST /api/v1/mcp-catalog</code></td>
 <td>Public* / Operator+</td>
 <td>List federated + custom MCP servers, or add custom MCP server</td>
+</tr>
+<tr>
+<td><code>GET / PUT /api/v1/mcp-catalog/:name/visibility</code></td>
+<td>Auth / Operator+</td>
+<td>Get or toggle <code>isPublic</code> visibility for an MCP server</td>
 </tr>
 <tr>
 <td><code>PUT / DELETE /api/v1/mcp-catalog/:name</code></td>
@@ -1176,6 +1191,11 @@
 <td>List or register/import A2A <code>AgentCard</code> agents</td>
 </tr>
 <tr>
+<td><code>GET / PUT /api/v1/agents/:id/visibility</code></td>
+<td>Auth / Operator+</td>
+<td>Get or toggle <code>isPublic</code> visibility for a registered agent</td>
+</tr>
+<tr>
 <td><code>GET /api/v1/agents/:id/agent-card.json</code></td>
 <td>Public*</td>
 <td>Standard A2A <code>AgentCard</code> JSON export</td>
@@ -1184,6 +1204,11 @@
 <td><code>DELETE /api/v1/agents/:id</code></td>
 <td>Admin</td>
 <td>Delete a registered agent</td>
+</tr>
+<tr>
+<td><code>POST /api/v1/bulk/visibility</code></td>
+<td>Operator+</td>
+<td>Atomically toggle <code>isPublic</code> across multiple <code>skills</code>, <code>plugins</code>, <code>mcps</code>, or <code>agents</code></td>
 </tr>
 <tr>
 <td><code>GET /api/v1/graph</code></td>

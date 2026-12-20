@@ -710,6 +710,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#public-vs-internal-visibility-bulk-actions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Public vs Internal Visibility &amp; Bulk Actions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#promotion-approval-workflow" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -911,6 +922,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#public-vs-internal-visibility-bulk-actions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Public vs Internal Visibility &amp; Bulk Actions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#promotion-approval-workflow" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -977,8 +999,14 @@
 </thead>
 <tbody>
 <tr>
-<td>Browse Skills, Plugin Bundles, MCP Catalog, A2A Agents, Dependency Graph</td>
+<td>Browse <strong>Public</strong> Skills, Plugin Bundles, MCP Catalog, A2A Agents, Dependency Graph</td>
 <td style="text-align: center;">✓</td>
+<td style="text-align: center;">✓</td>
+<td style="text-align: center;">✓</td>
+</tr>
+<tr>
+<td>Browse &amp; use <strong>Internal</strong> (non-public) Skills, Plugin Bundles, MCP Servers, A2A Agents</td>
+<td style="text-align: center;">—</td>
 <td style="text-align: center;">✓</td>
 <td style="text-align: center;">✓</td>
 </tr>
@@ -989,7 +1017,7 @@
 <td style="text-align: center;">✓</td>
 </tr>
 <tr>
-<td>Promote drafts to OCI, sign releases, create <code>plugin.v1</code> bundles, edit MCP metadata, register A2A Agents, attach Evals, review Promotions</td>
+<td>Promote drafts to OCI, sign releases, create <code>plugin.v1</code> bundles, toggle Public/Internal visibility (single or bulk), edit MCP metadata, register A2A Agents, attach Evals, review Promotions</td>
 <td style="text-align: center;">—</td>
 <td style="text-align: center;">✓</td>
 <td style="text-align: center;">✓</td>
@@ -1004,6 +1032,15 @@
 </table>
 <p>Per-user role overrides configured in <strong>Settings</strong> take effect immediately without requiring users to re-authenticate.</p>
 <hr />
+<h2 id="public-vs-internal-visibility-bulk-actions">Public vs Internal Visibility &amp; Bulk Actions<a class="headerlink" href="#public-vs-internal-visibility-bulk-actions" title="Permanent link">&para;</a></h2>
+<p>Every Skill, Plugin Bundle, MCP Server, and A2A Agent has a simple two-state visibility model:</p>
+<ul>
+<li><strong>Internal (<code>isPublic: false</code>, default):</strong> Visible, downloadable, and usable only by <strong><code>admin</code></strong> and <strong><code>operator</code></strong> roles. Viewers and anonymous callers cannot see them and receive <code>403</code> on direct access.</li>
+<li><strong>Public (<code>isPublic: true</code>):</strong> Open to everyone (viewers, anonymous callers, Official MCP Registry <code>/v0.1/servers</code>, and Claude Code Marketplace).</li>
+<li><strong>Bundle inheritance:</strong> A public plugin bundle still requires all of its bundled skills to be public before viewers or anonymous callers can access or download it.</li>
+</ul>
+<p>Operators and Admins can toggle visibility on individual inspector drawers or select multiple cards (combined with tag/MCP/category filters) and use the sticky <strong>Bulk Action Bar</strong> (<code>POST /api/v1/bulk/visibility</code>).</p>
+<hr />
 <h2 id="promotion-approval-workflow">Promotion Approval Workflow<a class="headerlink" href="#promotion-approval-workflow" title="Permanent link">&para;</a></h2>
 <ol>
 <li>A <code>viewer</code> authors a personal draft in <strong>My Drafts &amp; Editor</strong> (or via <code>/mcp</code> <code>save_skill</code>) and clicks <strong>Request Promotion</strong>.</li>
@@ -1017,7 +1054,7 @@
 </ul>
 <hr />
 <h2 id="scoped-service-tokens">Scoped Service Tokens<a class="headerlink" href="#scoped-service-tokens" title="Permanent link">&para;</a></h2>
-<p>Admins can generate named, role-scoped service tokens (<code>ag_svc_...</code>) directly from <strong>Settings → Service Tokens</strong> for runtime agents and CI pipelines. Only the SHA-256 hash is stored in SQLite; the plaintext token is displayed once on creation and can be revoked immediately.</p>
+<p>Admins can generate named, role-scoped service tokens (<code>ag_svc_...</code>) directly from <strong>Settings → Service Tokens</strong> for runtime agents and CI pipelines. Only the SHA-256 hash is stored in the database; the plaintext token is displayed once on creation and can be revoked immediately. When using <code>SERVICE_TOKENS</code> with <code>X-Act-As: &lt;username&gt;</code>, forward the user's groups in <code>X-Act-As-Groups</code> so AgentGear resolves that user's role accurately.</p>
 
 
 
