@@ -140,7 +140,7 @@ export function AgentsView(props: {
             : ''}
         </div>
       ) : (
-        <div className="skill-grid">
+        <div className="skill-grid catalog-agents">
           {filtered.map((a) => {
             const isChecked = Boolean(props.selectedIds?.includes(a.id));
             return (
@@ -150,8 +150,8 @@ export function AgentsView(props: {
               onClick={() => props.onSelect(a)}
             >
               <div className="card-head">
-                <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, minWidth: 0 }}>
-                  {props.canPublish && props.onToggleSelect && (
+                <div className="card-head-top">
+                  {props.canPublish && props.onToggleSelect ? (
                     <input
                       type="checkbox"
                       className="card-check"
@@ -160,20 +160,24 @@ export function AgentsView(props: {
                       onClick={(e) => e.stopPropagation()}
                       onChange={() => props.onToggleSelect?.(a.id)}
                     />
+                  ) : (
+                    <span />
                   )}
+                  <div className="card-head-pills">
+                    <span className={`pill ${a.isPublic ? 'ok' : 'warn'}`}>
+                      {a.isPublic ? '🌐 Public' : '🔒 Internal'}
+                    </span>
+                    <span className="pill agent">A2A</span>
+                  </div>
+                </div>
+                <div className="card-head-main">
                   <div className="mcp-icon-fallback">{a.name.slice(0, 2).toUpperCase()}</div>
-                  <div style={{ minWidth: 0 }}>
+                  <div style={{ minWidth: 0, flex: 1 }}>
                     <h3 className="card-title">{a.name}</h3>
                     <div className="card-slug mono">
                       {a.id} · v{a.version}
                     </div>
                   </div>
-                </div>
-                <div style={{ display: 'flex', gap: 6, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                  <span className={`pill ${a.isPublic ? 'ok' : 'warn'}`}>
-                    {a.isPublic ? '🌐 Public' : '🔒 Internal'}
-                  </span>
-                  <span className="pill agent">A2A</span>
                 </div>
               </div>
               <div className="card-body">

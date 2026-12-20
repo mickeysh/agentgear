@@ -1584,7 +1584,7 @@ export function App() {
               {filteredCatalog.length === 0 ? (
                 <div className="banner">No matching published skills found.</div>
               ) : (
-                <div className="skill-grid">
+                <div className="skill-grid catalog-skills">
                   {filteredCatalog.map((s) => {
                     const isChecked = selectedSkillIds.includes(s.name);
                     return (
@@ -1594,8 +1594,8 @@ export function App() {
                       onClick={() => void openSkill(s)}
                     >
                       <div className="card-head">
-                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, minWidth: 0 }}>
-                          {me?.canPublish && (
+                        <div className="card-head-top">
+                          {me?.canPublish ? (
                             <input
                               type="checkbox"
                               className="card-check"
@@ -1604,20 +1604,24 @@ export function App() {
                               onClick={(e) => e.stopPropagation()}
                               onChange={() => toggleSelection(setSelectedSkillIds, s.name)}
                             />
+                          ) : (
+                            <span />
                           )}
-                          <div style={{ minWidth: 0 }}>
+                          <div className="card-head-pills">
+                            <span className={`pill ${s.isPublic ? 'ok' : 'warn'}`}>
+                              {s.isPublic ? '🌐 Public' : '🔒 Internal'}
+                            </span>
+                            {s.signatureDigest && <span className="pill ok">✓ Signed</span>}
+                            <span className="pill accent">{s.origin}</span>
+                          </div>
+                        </div>
+                        <div className="card-head-main">
+                          <div style={{ minWidth: 0, flex: 1 }}>
                             <h3 className="card-title">{s.title}</h3>
                             <div className="card-slug mono">
                               {s.name} · v{s.latestVersion} ({s.versionCount} rev)
                             </div>
                           </div>
-                        </div>
-                        <div style={{ display: 'flex', gap: 6, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                          <span className={`pill ${s.isPublic ? 'ok' : 'warn'}`}>
-                            {s.isPublic ? '🌐 Public' : '🔒 Internal'}
-                          </span>
-                          {s.signatureDigest && <span className="pill ok">✓ Signed</span>}
-                          <span className="pill accent">{s.origin}</span>
                         </div>
                       </div>
                       <div className="card-body">
@@ -1710,7 +1714,7 @@ export function App() {
                     : 'No plugin bundles match your current search or tag filter.'}
                 </div>
               ) : (
-                <div className="skill-grid">
+                <div className="skill-grid catalog-plugins">
                   {filteredPlugins.map((p) => {
                     const isChecked = selectedPluginIds.includes(p.name);
                     return (
@@ -1728,8 +1732,8 @@ export function App() {
                         }}
                       >
                         <div className="card-head">
-                          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, minWidth: 0 }}>
-                            {me?.canPublish && (
+                          <div className="card-head-top">
+                            {me?.canPublish ? (
                               <input
                                 type="checkbox"
                                 className="card-check"
@@ -1738,24 +1742,28 @@ export function App() {
                                 onClick={(e) => e.stopPropagation()}
                                 onChange={() => toggleSelection(setSelectedPluginIds, p.name)}
                               />
+                            ) : (
+                              <span />
                             )}
+                            <div className="card-head-pills">
+                              <span className={`pill ${p.isPublic ? 'ok' : 'warn'}`}>
+                                {p.isPublic ? '🌐 Public' : '🔒 Internal'}
+                              </span>
+                              {p.signatureDigest ? (
+                                <span className="pill bundle">✓ Signed</span>
+                              ) : (
+                                <span className="pill bundle">plugin.v1</span>
+                              )}
+                            </div>
+                          </div>
+                          <div className="card-head-main">
                             <div className="mcp-icon-fallback">{p.title.slice(0, 2).toUpperCase()}</div>
-                            <div style={{ minWidth: 0 }}>
+                            <div style={{ minWidth: 0, flex: 1 }}>
                               <h3 className="card-title">{p.title}</h3>
                               <div className="card-slug mono">
                                 {p.name} · v{p.version}
                               </div>
                             </div>
-                          </div>
-                          <div style={{ display: 'flex', gap: 6, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                            <span className={`pill ${p.isPublic ? 'ok' : 'warn'}`}>
-                              {p.isPublic ? '🌐 Public' : '🔒 Internal'}
-                            </span>
-                            {p.signatureDigest ? (
-                              <span className="pill bundle">✓ Signed</span>
-                            ) : (
-                              <span className="pill bundle">plugin.v1</span>
-                            )}
                           </div>
                         </div>
                         <div className="card-body">
@@ -1870,7 +1878,7 @@ export function App() {
                     : 'Set MCP_REGISTRY_URL to federate an Official MCP Registry.'}
                 </div>
               ) : (
-                <div className="skill-grid">
+                <div className="skill-grid catalog-mcps">
                   {filteredMcp.map((m) => {
                     const isChecked = selectedMcpIds.includes(m.name);
                     return (
@@ -1880,8 +1888,8 @@ export function App() {
                       onClick={() => openMcp(m)}
                     >
                       <div className="card-head">
-                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, minWidth: 0 }}>
-                          {me?.canPublish && (
+                        <div className="card-head-top">
+                          {me?.canPublish ? (
                             <input
                               type="checkbox"
                               className="card-check"
@@ -1890,28 +1898,32 @@ export function App() {
                               onClick={(e) => e.stopPropagation()}
                               onChange={() => toggleSelection(setSelectedMcpIds, m.name)}
                             />
+                          ) : (
+                            <span />
                           )}
+                          <div className="card-head-pills">
+                            <span className={`pill ${m.isPublic ? 'ok' : 'warn'}`}>
+                              {m.isPublic ? '🌐 Public' : '🔒 Internal'}
+                            </span>
+                            {m.hasOverride ? (
+                              <span className="pill ok">edited</span>
+                            ) : m.category ? (
+                              <span className="pill accent">{m.category}</span>
+                            ) : null}
+                          </div>
+                        </div>
+                        <div className="card-head-main">
                           {m.iconUrl ? (
                             <img className="mcp-icon" src={m.iconUrl} alt={m.title} />
                           ) : (
                             <div className="mcp-icon-fallback">{m.title.slice(0, 2).toUpperCase()}</div>
                           )}
-                          <div style={{ minWidth: 0 }}>
+                          <div style={{ minWidth: 0, flex: 1 }}>
                             <h3 className="card-title">{m.title}</h3>
                             <div className="card-slug mono">
                               {m.name} · v{m.version}
                             </div>
                           </div>
-                        </div>
-                        <div style={{ display: 'flex', gap: 6, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                          <span className={`pill ${m.isPublic ? 'ok' : 'warn'}`}>
-                            {m.isPublic ? '🌐 Public' : '🔒 Internal'}
-                          </span>
-                          {m.hasOverride ? (
-                            <span className="pill ok">edited</span>
-                          ) : m.category ? (
-                            <span className="pill accent">{m.category}</span>
-                          ) : null}
                         </div>
                       </div>
                       <div className="card-body">
