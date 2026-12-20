@@ -1739,7 +1739,7 @@ export function App() {
               2
             );
             const sampleSkill = catalog[0]?.name || 'my-skill';
-            const sampleMcp = mcpServers[0]?.name || 'com.example/my-mcp';
+            const sampleMcp = mcpCatalog[0]?.name || 'com.example/my-mcp';
 
             const renderSnippet = (id: string, label: string, code: string) => (
               <div className="snippet">
