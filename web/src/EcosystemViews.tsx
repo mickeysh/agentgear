@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { TagFilterBar } from './TagFilterBar';
 
 export interface RegisteredAgent {
   id: string;
@@ -89,26 +90,12 @@ export function AgentsView(props: {
         )}
       </div>
 
-      {allTags.length > 0 && (
-        <div className="filter-bar">
-          <span className="filter-label">Filter by Tag:</span>
-          <button
-            className={`filter-pill ${tagFilter === '' ? 'active' : ''}`}
-            onClick={() => setTagFilter('')}
-          >
-            All ({props.agents.length})
-          </button>
-          {allTags.map(([tag, count]) => (
-            <button
-              key={tag}
-              className={`filter-pill ${tagFilter === tag ? 'active' : ''}`}
-              onClick={() => setTagFilter(tagFilter === tag ? '' : tag)}
-            >
-              #{tag} ({count})
-            </button>
-          ))}
-        </div>
-      )}
+      <TagFilterBar
+        tags={allTags}
+        totalCount={props.agents.length}
+        activeTag={tagFilter}
+        onSelect={setTagFilter}
+      />
 
       {filtered.length === 0 ? (
         <div className="banner">

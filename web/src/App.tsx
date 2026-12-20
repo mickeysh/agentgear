@@ -20,6 +20,7 @@ import {
 } from './GovernanceViews';
 import { SkillDiff } from './SkillDiff';
 import { SkillMarkdown } from './SkillMarkdown';
+import { TagFilterBar } from './TagFilterBar';
 
 interface CatalogSkill {
   name: string;
@@ -1405,26 +1406,12 @@ export function App() {
                 </div>
               )}
 
-              {allSkillTags.length > 0 && (
-                <div className="filter-bar">
-                  <span className="filter-label">Filter by Tag:</span>
-                  <button
-                    className={`filter-pill ${skillTagFilter === '' ? 'active' : ''}`}
-                    onClick={() => setSkillTagFilter('')}
-                  >
-                    All ({catalog.length})
-                  </button>
-                  {allSkillTags.map(([tag, count]) => (
-                    <button
-                      key={tag}
-                      className={`filter-pill ${skillTagFilter === tag ? 'active' : ''}`}
-                      onClick={() => setSkillTagFilter(skillTagFilter === tag ? '' : tag)}
-                    >
-                      #{tag} ({count})
-                    </button>
-                  ))}
-                </div>
-              )}
+              <TagFilterBar
+                tags={allSkillTags}
+                totalCount={catalog.length}
+                activeTag={skillTagFilter}
+                onSelect={setSkillTagFilter}
+              />
 
               {filteredCatalog.length === 0 ? (
                 <div className="banner">No matching published skills found.</div>
@@ -1512,26 +1499,12 @@ export function App() {
                 )}
               </div>
 
-              {allPluginTags.length > 0 && (
-                <div className="filter-bar">
-                  <span className="filter-label">Filter by Tag:</span>
-                  <button
-                    className={`filter-pill ${pluginTagFilter === '' ? 'active' : ''}`}
-                    onClick={() => setPluginTagFilter('')}
-                  >
-                    All ({plugins.length})
-                  </button>
-                  {allPluginTags.map(([tag, count]) => (
-                    <button
-                      key={tag}
-                      className={`filter-pill ${pluginTagFilter === tag ? 'active' : ''}`}
-                      onClick={() => setPluginTagFilter(pluginTagFilter === tag ? '' : tag)}
-                    >
-                      #{tag} ({count})
-                    </button>
-                  ))}
-                </div>
-              )}
+              <TagFilterBar
+                tags={allPluginTags}
+                totalCount={plugins.length}
+                activeTag={pluginTagFilter}
+                onSelect={setPluginTagFilter}
+              />
 
               {filteredPlugins.length === 0 ? (
                 <div className="banner">
@@ -1663,26 +1636,12 @@ export function App() {
                 </div>
               )}
 
-              {allMcpTags.length > 0 && (
-                <div className="filter-bar">
-                  <span className="filter-label">Filter by Tag:</span>
-                  <button
-                    className={`filter-pill ${mcpTagFilter === '' ? 'active' : ''}`}
-                    onClick={() => setMcpTagFilter('')}
-                  >
-                    All ({mcpCatalog.length})
-                  </button>
-                  {allMcpTags.map(([tag, count]) => (
-                    <button
-                      key={tag}
-                      className={`filter-pill ${mcpTagFilter === tag ? 'active' : ''}`}
-                      onClick={() => setMcpTagFilter(mcpTagFilter === tag ? '' : tag)}
-                    >
-                      #{tag} ({count})
-                    </button>
-                  ))}
-                </div>
-              )}
+              <TagFilterBar
+                tags={allMcpTags}
+                totalCount={mcpCatalog.length}
+                activeTag={mcpTagFilter}
+                onSelect={setMcpTagFilter}
+              />
 
               {filteredMcp.length === 0 ? (
                 <div className="banner">
