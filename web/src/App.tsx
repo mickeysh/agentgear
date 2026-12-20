@@ -940,8 +940,12 @@ export function App() {
     <div className="app-layout">
       <header className="topnav">
         <div className="brand">
-          <div className="brand-mark">AG</div>
-          <span className="brand-title">agentgear</span>
+          <img
+            src={theme === 'dark' ? '/logo-wordmark-dark.svg' : '/logo-wordmark-light.svg'}
+            alt="AgentGear"
+            style={{ height: 28, width: 'auto', display: 'block', cursor: 'pointer' }}
+            onClick={() => setNav('home')}
+          />
           <button
             className="icon-toggle-btn"
             style={{ marginLeft: 4 }}

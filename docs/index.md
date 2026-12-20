@@ -1,4 +1,12 @@
+<p align="center">
+  <img src="assets/banner.png" alt="AgentGear" style="border-radius: 10px; width: 100%;" />
+</p>
+
 # AgentGear
+
+[![Release](https://img.shields.io/github/v/release/mickeysh/agentgear?color=38bdf8)](https://github.com/mickeysh/agentgear/releases)
+[![CI](https://img.shields.io/github/actions/workflow/status/mickeysh/agentgear/ci.yml?label=CI)](https://github.com/mickeysh/agentgear/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](https://github.com/mickeysh/agentgear/blob/main/LICENSE)
 
 **Vendor-neutral, OCI-native Hub for AI Agent Skills, Multi-Skill Plugin Bundles, MCP Servers, and A2A Agents.**
 

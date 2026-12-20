@@ -8,6 +8,8 @@ edit_uri: edit/main/docs/
 theme:
   name: material
   language: en
+  logo: assets/agentgear-icon.svg
+  favicon: assets/agentgear-favicon-64.svg
   palette:
     - media: "(prefers-color-scheme: dark)"
       scheme: slate

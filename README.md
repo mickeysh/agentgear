@@ -1,6 +1,14 @@
+<p align="center">
+  <img src="docs/assets/banner.png" alt="AgentGear — Open-Source OCI Hub for AI Agent Skills, Plugins, MCP & A2A Agents" width="100%" />
+</p>
+
 # AgentGear
 
-> **Full Documentation (Versioned):** https://mickeysh.github.io/agentgear/
+[![Release](https://img.shields.io/github/v/release/mickeysh/agentgear?color=38bdf8)](https://github.com/mickeysh/agentgear/releases)
+[![CI](https://img.shields.io/github/actions/workflow/status/mickeysh/agentgear/ci.yml?label=CI)](https://github.com/mickeysh/agentgear/actions/workflows/ci.yml)
+[![Node](https://img.shields.io/badge/Node.js-26-339933?logo=nodedotjs&logoColor=white)](https://nodejs.org/)
+[![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+[![Docs](https://img.shields.io/badge/Docs-GitHub%20Pages-38bdf8)](https://mickeysh.github.io/agentgear/)
 
 **Vendor-neutral, OCI-native Agent Skills, Plugins, MCP & A2A Agent Hub** implementing the [NVIDIA Agent Package Specification (`agent.package/v1`)](https://github.com/NVIDIA/agent-package-spec), the [Agent Skills Specification (`agentskills.io`)](https://agentskills.io/specification), the [Official MCP Registry](https://github.com/modelcontextprotocol/registry), and [A2A AgentCard](https://github.com/google-a2a/A2A).
 
