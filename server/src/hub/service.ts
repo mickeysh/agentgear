@@ -31,6 +31,7 @@ import {
 } from '@agentgear/core';
 import type { AgentGearConfig } from '../config.js';
 import type {
+  AccessPolicies,
   AuditLogEntry,
   CallerRole,
   CatalogEntry,
@@ -47,6 +48,7 @@ import type {
   StoredServiceToken,
   UsageAnalyticsSummary,
 } from '../storage/types.js';
+import { canAccessGroups, normalizeAllowedGroups, type CallerIdentity } from '../auth/auth.js';
 import { syncMarketplaceMirrorDir } from '../marketplace/exporter.js';
 import { buildZipBuffer } from '../marketplace/zip.js';
 import { listMcpCatalog } from '../mcp/catalog.js';
@@ -59,6 +61,7 @@ export interface PublishPluginInput {
   skills: string[];
   mcpServers?: Array<{ id: string; url?: string }>;
   tags?: string[];
+  allowedGroups?: string[];
   publishedBy: string;
 }
 
@@ -71,6 +74,7 @@ export interface PublishSkillInput {
   sourceRevision?: string;
   tags?: string[];
   mcpServers?: string[];
+  allowedGroups?: string[];
 }
 
 export interface HubEvent {
@@ -377,8 +381,105 @@ export class AgentGearHubService {
     return { signed, failed, total: catalog.length };
   }
 
-  listCatalog(opts?: { query?: string; tag?: string; includeDeprecated?: boolean }): Promise<CatalogEntry[]> {
-    return this.storage.listCatalog(opts);
+  // ---- Group-Based Access Control (Skills & Plugin Bundles) ----
+
+  async getAccessPolicies(): Promise<AccessPolicies> {
+    const saved = await this.storage.getSetting<Partial<AccessPolicies>>('access_policies');
+    return {
+      skills: saved?.skills && typeof saved.skills === 'object' ? { ...saved.skills } : {},
+      plugins: saved?.plugins && typeof saved.plugins === 'object' ? { ...saved.plugins } : {},
+    };
+  }
+
+  async getSkillAllowedGroups(name: string): Promise<string[]> {
+    const policies = await this.getAccessPolicies();
+    return normalizeAllowedGroups(policies.skills[name]);
+  }
+
+  async getPluginAllowedGroups(name: string): Promise<string[]> {
+    const policies = await this.getAccessPolicies();
+    return normalizeAllowedGroups(policies.plugins[name]);
+  }
+
+  async setSkillAllowedGroups(opts: {
+    name: string;
+    allowedGroups: readonly string[];
+    actor: string;
+    actorRole: string;
+  }): Promise<string[]> {
+    const normalized = normalizeAllowedGroups(opts.allowedGroups);
+    const policies = await this.getAccessPolicies();
+    if (normalized.length === 0) {
+      delete policies.skills[opts.name];
+    } else {
+      policies.skills[opts.name] = normalized;
+    }
+    await this.storage.setSetting('access_policies', policies, opts.actor);
+    await this.storage.recordAudit({
+      actor: opts.actor,
+      actorRole: opts.actorRole,
+      action: 'skill.access_updated',
+      targetType: 'skill',
+      targetId: opts.name,
+      details: { allowedGroups: normalized },
+    });
+    return normalized;
+  }
+
+  async setPluginAllowedGroups(opts: {
+    name: string;
+    allowedGroups: readonly string[];
+    actor: string;
+    actorRole: string;
+  }): Promise<string[]> {
+    const normalized = normalizeAllowedGroups(opts.allowedGroups);
+    const policies = await this.getAccessPolicies();
+    if (normalized.length === 0) {
+      delete policies.plugins[opts.name];
+    } else {
+      policies.plugins[opts.name] = normalized;
+    }
+    await this.storage.setSetting('access_policies', policies, opts.actor);
+    await this.storage.recordAudit({
+      actor: opts.actor,
+      actorRole: opts.actorRole,
+      action: 'plugin.access_updated',
+      targetType: 'plugin',
+      targetId: opts.name,
+      details: { allowedGroups: normalized },
+    });
+    return normalized;
+  }
+
+  async canAccessSkill(name: string, caller: CallerIdentity | null | undefined, policies?: AccessPolicies): Promise<boolean> {
+    const p = policies ?? (await this.getAccessPolicies());
+    return canAccessGroups(caller, p.skills[name]);
+  }
+
+  async canAccessPlugin(
+    plugin: Pick<PublishedPluginBundle, 'name' | 'skills'>,
+    caller: CallerIdentity | null | undefined,
+    policies?: AccessPolicies
+  ): Promise<boolean> {
+    const p = policies ?? (await this.getAccessPolicies());
+    if (!canAccessGroups(caller, p.plugins[plugin.name])) return false;
+    for (const sk of plugin.skills) {
+      if (!canAccessGroups(caller, p.skills[sk])) return false;
+    }
+    return true;
+  }
+
+  async listCatalog(
+    opts?: { query?: string; tag?: string; includeDeprecated?: boolean },
+    caller?: CallerIdentity | null
+  ): Promise<CatalogEntry[]> {
+    const [items, policies] = await Promise.all([this.storage.listCatalog(opts), this.getAccessPolicies()]);
+    const enriched = items.map((item) => ({
+      ...item,
+      allowedGroups: normalizeAllowedGroups(policies.skills[item.name]),
+    }));
+    if (caller === undefined) return enriched;
+    return enriched.filter((item) => canAccessGroups(caller, item.allowedGroups));
   }
 
   async deprecateSkill(opts: { name: string; version?: string; deprecated: boolean; actor: string; actorRole: string; reason?: string }): Promise<number> {
@@ -585,7 +686,8 @@ export class AgentGearHubService {
   // ---- Resolved Dependency / BOM Graph (Agent -> Plugin -> Skill -> MCP) ----
 
   async buildDependencyGraph(
-    mcpServersCatalog: readonly { name: string; title: string; category?: string }[] = []
+    mcpServersCatalog: readonly { name: string; title: string; category?: string }[] = [],
+    caller?: CallerIdentity | null
   ): Promise<DependencyGraph> {
     const nodes: DependencyGraph['nodes'] = [];
     const edges: DependencyGraph['edges'] = [];
@@ -608,7 +710,7 @@ export class AgentGearHubService {
       addNode(`mcp:${m.name}`, 'mcp', m.title, m.name.split('/').pop(), m.category || 'Uncategorized');
     }
 
-    const plugins = await this.storage.listPlugins();
+    const plugins = await this.listPlugins({}, caller);
     const skillToPluginTitle = new Map<string, string>();
     for (const p of plugins) {
       for (const sk of p.skills) {
@@ -616,7 +718,7 @@ export class AgentGearHubService {
       }
     }
 
-    const skills = await this.storage.listCatalog();
+    const skills = await this.listCatalog({}, caller);
     for (const s of skills) {
       const group = skillToPluginTitle.get(s.name) || 'Unbundled Skills';
       addNode(`skill:${s.name}`, 'skill', s.title, `v${s.latestVersion}`, group);
@@ -844,13 +946,23 @@ export class AgentGearHubService {
     };
 
     await this.storage.recordRelease(release);
+    if (input.allowedGroups !== undefined) {
+      release.allowedGroups = await this.setSkillAllowedGroups({
+        name: release.name,
+        allowedGroups: input.allowedGroups,
+        actor: input.publishedBy,
+        actorRole: 'operator',
+      });
+    } else {
+      release.allowedGroups = await this.getSkillAllowedGroups(release.name);
+    }
     await this.storage.recordAudit({
       actor: input.publishedBy,
       actorRole: 'operator',
       action: 'skill.published',
       targetType: 'skill',
       targetId: `${release.name}:${release.version}`,
-      details: { digest: release.digest, signed: Boolean(release.signatureDigest) },
+      details: { digest: release.digest, signed: Boolean(release.signatureDigest), allowedGroups: release.allowedGroups },
     });
 
     if (this.cfg.marketplaceMirrorDir) {
@@ -858,7 +970,7 @@ export class AgentGearHubService {
         mirrorDir: this.cfg.marketplaceMirrorDir,
         marketplaceName: this.cfg.marketplaceName,
         marketplaceOwner: this.cfg.marketplaceOwner,
-        catalog: await this.storage.listCatalog(),
+        catalog: await this.listCatalog({}, null),
         store: this.store,
       });
     }
@@ -1120,8 +1232,20 @@ export class AgentGearHubService {
 
   // ---- APS §10 Multi-Skill Plugin Bundles (`application/vnd.agentpackage.plugin.v1`) ----
 
-  listPlugins(opts?: { query?: string }): Promise<PublishedPluginBundle[]> {
-    return this.storage.listPlugins(opts);
+  async listPlugins(opts?: { query?: string }, caller?: CallerIdentity | null): Promise<PublishedPluginBundle[]> {
+    const [plugins, policies] = await Promise.all([this.storage.listPlugins(opts), this.getAccessPolicies()]);
+    const enriched = plugins.map((p) => ({
+      ...p,
+      allowedGroups: normalizeAllowedGroups(policies.plugins[p.name]),
+    }));
+    if (caller === undefined) return enriched;
+    const filtered: PublishedPluginBundle[] = [];
+    for (const p of enriched) {
+      if (await this.canAccessPlugin(p, caller, policies)) {
+        filtered.push(p);
+      }
+    }
+    return filtered;
   }
 
   getPlugin(name: string, version?: string): Promise<PublishedPluginBundle | null> {
@@ -1229,13 +1353,23 @@ export class AgentGearHubService {
     };
 
     await this.storage.recordPlugin(plugin);
+    if (input.allowedGroups !== undefined) {
+      plugin.allowedGroups = await this.setPluginAllowedGroups({
+        name: plugin.name,
+        allowedGroups: input.allowedGroups,
+        actor: input.publishedBy,
+        actorRole: 'operator',
+      });
+    } else {
+      plugin.allowedGroups = await this.getPluginAllowedGroups(plugin.name);
+    }
     await this.storage.recordAudit({
       actor: input.publishedBy,
       actorRole: 'operator',
       action: 'plugin.published',
       targetType: 'plugin',
       targetId: `${plugin.name}:${plugin.version}`,
-      details: { skills: plugin.skills, digest: plugin.digest },
+      details: { skills: plugin.skills, digest: plugin.digest, allowedGroups: plugin.allowedGroups },
     });
     this.events.emit('hub', {
       type: 'plugin.published',

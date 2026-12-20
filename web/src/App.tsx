@@ -38,6 +38,7 @@ interface CatalogSkill {
   signatureDigest?: string;
   signedBy?: string;
   signedAt?: string;
+  allowedGroups?: string[];
 }
 
 interface PluginBundle {
@@ -55,6 +56,7 @@ interface PluginBundle {
   signatureDigest?: string;
   signedBy?: string;
   signedAt?: string;
+  allowedGroups?: string[];
 }
 
 interface SignatureVerifyReport {
@@ -246,8 +248,13 @@ export function App() {
   const [pluginTitle, setPluginTitle] = useState('');
   const [pluginDesc, setPluginDesc] = useState('');
   const [pluginSkills, setPluginSkills] = useState<string[]>([]);
+  const [pluginAllowedGroups, setPluginAllowedGroups] = useState('');
   const [publishingPlugin, setPublishingPlugin] = useState(false);
   const [pluginVerifyMap, setPluginVerifyMap] = useState<Record<string, SignatureVerifyReport>>({});
+  const [skillAccessInput, setSkillAccessInput] = useState('');
+  const [savingSkillAccess, setSavingSkillAccess] = useState(false);
+  const [pluginAccessInput, setPluginAccessInput] = useState('');
+  const [savingPluginAccess, setSavingPluginAccess] = useState(false);
   const [mcpCatalog, setMcpCatalog] = useState<McpCatalogServer[]>([]);
   const [drafts, setDrafts] = useState<DraftSkill[]>([]);
   const [analytics, setAnalytics] = useState<UsageAnalytics | null>(null);
@@ -351,8 +358,8 @@ export function App() {
       const hdrs = authHeaders(token);
       const [infoRes, catRes, plugRes, mcpRes, meRes, draftRes, anaRes, auditRes, promoRes, setRes, agRes, grRes] = await Promise.all([
         fetch('/api/v1/info').then((r) => (r.ok ? r.json() : null)),
-        fetch('/api/v1/catalog').then((r) => (r.ok ? r.json() : { skills: [] })),
-        fetch('/api/v1/plugins').then((r) => (r.ok ? r.json() : { plugins: [] })),
+        fetch('/api/v1/catalog', { headers: hdrs }).then((r) => (r.ok ? r.json() : { skills: [] })),
+        fetch('/api/v1/plugins', { headers: hdrs }).then((r) => (r.ok ? r.json() : { plugins: [] })),
         fetch('/api/v1/mcp-catalog').then((r) => (r.ok ? r.json() : { servers: [] })),
         fetch('/api/v1/me', { headers: hdrs }).then((r) => (r.ok ? r.json() : null)),
         fetch('/api/v1/drafts', { headers: hdrs }).then((r) => (r.ok ? r.json() : { drafts: [] })),
@@ -388,6 +395,7 @@ export function App() {
     setSelectedMcp(null);
     setSelected(skill);
     setSigReport(null);
+    setSkillAccessInput((skill.allowedGroups || []).join(', '));
     setLoadingDetail(true);
     setSelectedMd('');
     setSelectedFiles([]);
@@ -397,10 +405,11 @@ export function App() {
     setDiffBaseContent('');
     setDiffTargetContent('');
     try {
+      const hdrs = authHeaders();
       const [fileRes, verRes, evalRes] = await Promise.all([
-        fetch(`/api/v1/skills/${encodeURIComponent(skill.name)}/files/SKILL.md`).then((r) => (r.ok ? r.json() : null)),
-        fetch(`/api/v1/skills/${encodeURIComponent(skill.name)}/versions`).then((r) => (r.ok ? r.json() : null)),
-        fetch(`/api/v1/skills/${encodeURIComponent(skill.name)}/evals`).then((r) => (r.ok ? r.json() : { evals: [] })),
+        fetch(`/api/v1/skills/${encodeURIComponent(skill.name)}/files/SKILL.md`, { headers: hdrs }).then((r) => (r.ok ? r.json() : null)),
+        fetch(`/api/v1/skills/${encodeURIComponent(skill.name)}/versions`, { headers: hdrs }).then((r) => (r.ok ? r.json() : null)),
+        fetch(`/api/v1/skills/${encodeURIComponent(skill.name)}/evals`, { headers: hdrs }).then((r) => (r.ok ? r.json() : { evals: [] })),
       ]);
       setSelectedMd(fileRes?.content || '(Unable to load SKILL.md)');
       setSelectedFiles(fileRes?.files || ['SKILL.md']);
@@ -483,6 +492,10 @@ export function App() {
     setPublishingPlugin(true);
     setStatus(null);
     try {
+      const allowedGroups = pluginAllowedGroups
+        .split(',')
+        .map((g) => g.trim().toLowerCase())
+        .filter(Boolean);
       const res = await fetch('/api/v1/plugins', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
@@ -491,6 +504,7 @@ export function App() {
           title: pluginTitle.trim() || pluginName.trim(),
           description: pluginDesc.trim(),
           skills: pluginSkills,
+          ...(allowedGroups.length > 0 ? { allowedGroups } : {}),
         }),
       });
       const data = await res.json();
@@ -506,10 +520,79 @@ export function App() {
       setPluginTitle('');
       setPluginDesc('');
       setPluginSkills([]);
+      setPluginAllowedGroups('');
       setShowPluginBuilder(false);
       await refresh();
     } finally {
       setPublishingPlugin(false);
+    }
+  };
+
+  const saveSkillAccess = async (skill: CatalogSkill) => {
+    setSavingSkillAccess(true);
+    setStatus(null);
+    try {
+      const allowedGroups = skillAccessInput
+        .split(',')
+        .map((g) => g.trim().toLowerCase())
+        .filter(Boolean);
+      const res = await fetch(`/api/v1/skills/${encodeURIComponent(skill.name)}/access`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ allowedGroups }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatus({ kind: 'err', text: data.error || 'Failed to update skill access control' });
+        return;
+      }
+      const saved: string[] = data.allowedGroups || [];
+      setSelected((prev) => (prev && prev.name === skill.name ? { ...prev, allowedGroups: saved } : prev));
+      setSkillAccessInput(saved.join(', '));
+      setStatus({
+        kind: 'ok',
+        text:
+          saved.length > 0
+            ? `Restricted "${skill.name}" to groups: ${saved.join(', ')}`
+            : `Removed group restrictions on "${skill.name}" (now visible to all users)`,
+      });
+      await refresh();
+    } finally {
+      setSavingSkillAccess(false);
+    }
+  };
+
+  const savePluginAccess = async (plugin: PluginBundle) => {
+    setSavingPluginAccess(true);
+    setStatus(null);
+    try {
+      const allowedGroups = pluginAccessInput
+        .split(',')
+        .map((g) => g.trim().toLowerCase())
+        .filter(Boolean);
+      const res = await fetch(`/api/v1/plugins/${encodeURIComponent(plugin.name)}/access`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ allowedGroups }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatus({ kind: 'err', text: data.error || 'Failed to update plugin access control' });
+        return;
+      }
+      const saved: string[] = data.allowedGroups || [];
+      setSelectedPlugin((prev) => (prev && prev.name === plugin.name ? { ...prev, allowedGroups: saved } : prev));
+      setPluginAccessInput(saved.join(', '));
+      setStatus({
+        kind: 'ok',
+        text:
+          saved.length > 0
+            ? `Restricted bundle "${plugin.name}" to groups: ${saved.join(', ')}`
+            : `Removed group restrictions on bundle "${plugin.name}"`,
+      });
+      await refresh();
+    } finally {
+      setSavingPluginAccess(false);
     }
   };
 
@@ -1320,7 +1403,12 @@ export function App() {
                             {s.name} · v{s.latestVersion} ({s.versionCount} rev)
                           </div>
                         </div>
-                        <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                        <div style={{ display: 'flex', gap: 6, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                          {s.allowedGroups && s.allowedGroups.length > 0 && (
+                            <span className="pill warn" title={`Restricted to groups: ${s.allowedGroups.join(', ')}`}>
+                              🔒 {s.allowedGroups.join(', ')}
+                            </span>
+                          )}
                           {s.signatureDigest && <span className="pill ok">✓ Signed</span>}
                           <span className="pill accent">{s.origin}</span>
                         </div>
@@ -1375,6 +1463,7 @@ export function App() {
                       setPluginTitle('');
                       setPluginDesc('');
                       setPluginSkills([]);
+                      setPluginAllowedGroups('');
                       setShowPluginBuilder(true);
                     }}
                   >
@@ -1411,6 +1500,7 @@ export function App() {
                           setShowPluginBuilder(false);
                           setShowAgentDrawer(false);
                           setShowAddMcpDrawer(false);
+                          setPluginAccessInput((p.allowedGroups || []).join(', '));
                           setSelectedPlugin(p);
                         }}
                       >
@@ -1424,11 +1514,18 @@ export function App() {
                               </div>
                             </div>
                           </div>
-                          {p.signatureDigest ? (
-                            <span className="pill bundle">✓ Signed</span>
-                          ) : (
-                            <span className="pill bundle">plugin.v1</span>
-                          )}
+                          <div style={{ display: 'flex', gap: 6, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                            {p.allowedGroups && p.allowedGroups.length > 0 && (
+                              <span className="pill warn" title={`Restricted to groups: ${p.allowedGroups.join(', ')}`}>
+                                🔒 {p.allowedGroups.join(', ')}
+                              </span>
+                            )}
+                            {p.signatureDigest ? (
+                              <span className="pill bundle">✓ Signed</span>
+                            ) : (
+                              <span className="pill bundle">plugin.v1</span>
+                            )}
+                          </div>
                         </div>
                         <div className="card-body">
                           <p className="desc">{p.description}</p>
@@ -2184,6 +2281,53 @@ export function App() {
                 </div>
               </div>
 
+              <div>
+                <div className="nav-section-label" style={{ paddingLeft: 0 }}>
+                  Group Access Control
+                </div>
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    background: 'var(--ag-card-head)',
+                    border: '1px solid var(--ag-line)',
+                    borderRadius: 'var(--ag-radius-sm)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ fontSize: 12.5, color: 'var(--ag-ink-2)' }}>
+                    {selectedPlugin.allowedGroups && selectedPlugin.allowedGroups.length > 0 ? (
+                      <>
+                        <span className="pill warn" style={{ marginRight: 8 }}>🔒 Restricted</span>
+                        Only members of <strong>{selectedPlugin.allowedGroups.join(', ')}</strong> (and admins) can view, download, or install.
+                      </>
+                    ) : (
+                      <span>Visible to all users (unless a bundled skill has stricter group restrictions).</span>
+                    )}
+                  </div>
+                  {me?.canPublish && (
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input
+                        className="input mono"
+                        style={{ flex: 1, fontSize: 12 }}
+                        placeholder="e.g. platform-eng, sre (leave blank for all users)"
+                        value={pluginAccessInput}
+                        onChange={(e) => setPluginAccessInput(e.target.value)}
+                      />
+                      <button
+                        className="btn secondary"
+                        style={{ whiteSpace: 'nowrap', fontSize: 12 }}
+                        disabled={savingPluginAccess}
+                        onClick={() => void savePluginAccess(selectedPlugin)}
+                      >
+                        {savingPluginAccess ? 'Saving...' : 'Save Access'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+
               {me?.canPublish && (
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 'auto', paddingTop: 12 }}>
                   <button
@@ -2193,6 +2337,7 @@ export function App() {
                       setPluginTitle(selectedPlugin.title);
                       setPluginDesc(selectedPlugin.description);
                       setPluginSkills(selectedPlugin.skills);
+                      setPluginAllowedGroups((selectedPlugin.allowedGroups || []).join(', '));
                       setSelectedPlugin(null);
                       setShowPluginBuilder(true);
                     }}
@@ -2649,6 +2794,18 @@ export function App() {
                 </div>
               </div>
 
+              <div className="form-field">
+                <label className="nav-section-label" style={{ paddingLeft: 0 }}>
+                  Restrict to Groups (optional)
+                </label>
+                <input
+                  className="input mono"
+                  placeholder="e.g. platform-eng, sre (leave blank for all users)"
+                  value={pluginAllowedGroups}
+                  onChange={(e) => setPluginAllowedGroups(e.target.value)}
+                />
+              </div>
+
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 'auto', paddingTop: 12 }}>
                 <button className="btn secondary" onClick={() => setShowPluginBuilder(false)}>
                   Cancel
@@ -2751,6 +2908,53 @@ export function App() {
                     )}
                   </div>
                 )}
+              </div>
+
+              <div>
+                <div className="nav-section-label" style={{ paddingLeft: 0 }}>
+                  Group Access Control
+                </div>
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    background: 'var(--ag-card-head)',
+                    border: '1px solid var(--ag-line)',
+                    borderRadius: 'var(--ag-radius-sm)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ fontSize: 12.5, color: 'var(--ag-ink-2)' }}>
+                    {selected.allowedGroups && selected.allowedGroups.length > 0 ? (
+                      <>
+                        <span className="pill warn" style={{ marginRight: 8 }}>🔒 Restricted</span>
+                        Only members of <strong>{selected.allowedGroups.join(', ')}</strong> (and admins) can view, download, or use this skill.
+                      </>
+                    ) : (
+                      <span>Visible to all users (unrestricted).</span>
+                    )}
+                  </div>
+                  {me?.canPublish && (
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input
+                        className="input mono"
+                        style={{ flex: 1, fontSize: 12 }}
+                        placeholder="e.g. platform-eng, sre (leave blank for all users)"
+                        value={skillAccessInput}
+                        onChange={(e) => setSkillAccessInput(e.target.value)}
+                      />
+                      <button
+                        className="btn secondary"
+                        style={{ whiteSpace: 'nowrap', fontSize: 12 }}
+                        disabled={savingSkillAccess}
+                        onClick={() => void saveSkillAccess(selected)}
+                      >
+                        {savingSkillAccess ? 'Saving...' : 'Save Access'}
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
 
               <SkillEvalsSection

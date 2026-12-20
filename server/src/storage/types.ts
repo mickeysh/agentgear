@@ -4,6 +4,11 @@
 
 export type CallerRole = 'admin' | 'operator' | 'viewer';
 
+export interface AccessPolicies {
+  skills: Record<string, string[]>;
+  plugins: Record<string, string[]>;
+}
+
 export interface HubRuntimeSettings {
   adminGroups: string[];
   operatorGroups: string[];
@@ -144,6 +149,7 @@ export interface PublishedSkillRelease {
   signatureDigest?: string;
   signedBy?: string;
   signedAt?: string;
+  allowedGroups?: string[];
 }
 
 export interface CatalogEntry {
@@ -163,6 +169,7 @@ export interface CatalogEntry {
   signatureDigest?: string;
   signedBy?: string;
   signedAt?: string;
+  allowedGroups?: string[];
 }
 
 export interface PublishedPluginBundle {
@@ -182,6 +189,7 @@ export interface PublishedPluginBundle {
   signatureDigest?: string;
   signedBy?: string;
   signedAt?: string;
+  allowedGroups?: string[];
 }
 
 export interface CustomMcpServerRecord {

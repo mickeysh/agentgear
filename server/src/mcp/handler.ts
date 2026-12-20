@@ -188,7 +188,7 @@ export async function handleMcpJsonRpc(
       const includeDrafts = args.includeDrafts !== false;
       hub.recordUsage({ eventType: 'search_skills', client: 'mcp', actor: caller.username });
 
-      const shared = (await hub.listCatalog({ query, tag })).map((c) => ({
+      const shared = (await hub.listCatalog({ query, tag }, caller)).map((c) => ({
         scope: 'shared',
         name: c.name,
         title: c.title,
@@ -197,6 +197,7 @@ export async function handleMcpJsonRpc(
         digest: c.digest,
         tags: c.tags,
         mcpServers: c.mcpServers,
+        ...(c.allowedGroups && c.allowedGroups.length > 0 ? { allowedGroups: c.allowedGroups } : {}),
       }));
 
       const qLower = query?.trim().toLowerCase();
@@ -251,6 +252,9 @@ export async function handleMcpJsonRpc(
         if (scope === 'draft') return ok(id, toolText(`Draft skill "${name}" not found`, true));
       }
 
+      if (!(await hub.canAccessSkill(name, caller))) {
+        return ok(id, toolText(`Forbidden: skill "${name}" is restricted to specific groups`, true));
+      }
       const loaded = await hub.readPublishedSkillFile(name, 'SKILL.md', version);
       if (!loaded) return ok(id, toolText(`Published skill "${name}" not found`, true));
       hub.recordUsage({ eventType: 'load_skill', skillName: loaded.release.name, client: 'mcp', actor: caller.username });
@@ -288,6 +292,9 @@ export async function handleMcpJsonRpc(
         if (draftFile) return ok(id, toolText(draftFile.content));
       }
 
+      if (!(await hub.canAccessSkill(name, caller))) {
+        return ok(id, toolText(`Forbidden: skill "${name}" is restricted to specific groups`, true));
+      }
       const loaded = await hub.readPublishedSkillFile(name, relPath, version);
       if (!loaded) return ok(id, toolText(`Resource "${relPath}" not found in skill "${name}"`, true));
       return ok(id, toolText(loaded.content.toString('utf8')));
@@ -338,13 +345,16 @@ export async function handleMcpJsonRpc(
 
     if (toolName === 'list_plugins') {
       const query = typeof args.query === 'string' ? args.query : undefined;
-      return ok(id, toolText(JSON.stringify({ plugins: await hub.listPlugins({ query }) }, null, 2)));
+      return ok(id, toolText(JSON.stringify({ plugins: await hub.listPlugins({ query }, caller) }, null, 2)));
     }
 
     if (toolName === 'verify_skill_signature') {
       const name = String(args.name || '').trim().toLowerCase();
       const version = typeof args.version === 'string' ? args.version : undefined;
       if (!name) return ok(id, toolText('Missing required argument: name', true));
+      if (!(await hub.canAccessSkill(name, caller))) {
+        return ok(id, toolText(`Forbidden: skill "${name}" is restricted to specific groups`, true));
+      }
       const report = await hub.verifySkillRelease(name, version);
       return ok(id, toolText(JSON.stringify(report, null, 2)));
     }

@@ -24,6 +24,40 @@ export interface CallerIdentity {
   authType: 'oidc' | 'service' | 'dev';
 }
 
+export function normalizeAllowedGroups(groups?: readonly string[] | null): string[] {
+  if (!Array.isArray(groups)) return [];
+  return [...new Set(groups.map((g) => String(g).trim().toLowerCase()).filter(Boolean))];
+}
+
+/**
+ * Returns true if the caller is permitted to view/download/use a resource restricted to `allowedGroups`.
+ * - Empty `allowedGroups` => open to everyone (including anonymous when publicCatalog=true).
+ * - Non-empty `allowedGroups` => requires an authenticated caller who is either `admin`
+ *   or a member of at least one listed group (matching full path, stripped leading slash, or leaf name).
+ */
+export function canAccessGroups(
+  caller: CallerIdentity | null | undefined,
+  allowedGroups?: readonly string[] | null
+): boolean {
+  const required = normalizeAllowedGroups(allowedGroups);
+  if (required.length === 0) return true;
+  if (!caller) return false;
+  if (caller.isAdmin) return true;
+  const callerGroups = new Set(
+    caller.groups.flatMap((g) => {
+      const lower = g.trim().toLowerCase();
+      if (!lower) return [];
+      const stripped = lower.replace(/^\/+/, '');
+      const leaf = stripped.includes('/') ? stripped.slice(stripped.lastIndexOf('/') + 1) : stripped;
+      return [lower, stripped, leaf];
+    })
+  );
+  return required.some((req) => {
+    const stripped = req.replace(/^\/+/, '');
+    return callerGroups.has(req) || callerGroups.has(stripped);
+  });
+}
+
 interface JwksKey extends JsonWebKey {
   kid?: string;
   kty: string;
@@ -323,13 +357,19 @@ export class AuthResolver {
 
     // 1. Service token (env SERVICE_TOKENS or UI-created SQLite tokens) + X-Act-As
     if (bearer && this.isServiceToken(bearer)) {
-      const actAs = String(req.headers['x-act-as'] || 'service').trim().toLowerCase();
-      const rawGroups = String(req.headers['x-act-as-groups'] || 'admin');
+      const rawActAs = String(req.headers['x-act-as'] || '').trim().toLowerCase();
+      const actAs = rawActAs || 'service';
+      const hasGroupsHeader = req.headers['x-act-as-groups'] !== undefined;
+      const rawGroups = hasGroupsHeader
+        ? String(req.headers['x-act-as-groups'])
+        : rawActAs
+          ? ''
+          : 'admin';
       const groups = rawGroups
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean);
-      return this.buildIdentity(actAs || 'service', groups, 'service');
+      return this.buildIdentity(actAs, groups, 'service');
     }
     if (bearer) {
       const dbTok = await this.findDbServiceToken(bearer);

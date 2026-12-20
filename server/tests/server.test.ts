@@ -360,6 +360,112 @@ test('MCP server + Hub service end-to-end: save_skill -> promote_skill -> search
     assert.equal(swaggerStatus, 200);
     assert.match(Buffer.concat(swaggerChunks).toString('utf8'), /SwaggerUIBundle/);
 
+    // 11. Verify group-based access control (allowedGroups) across REST, MCP, and Marketplace
+    const callWithHeaders = async (urlPath: string, opts?: { method?: string; headers?: Record<string, string>; body?: unknown }) => {
+      let status = 0;
+      const chunks: Buffer[] = [];
+      const payload = opts?.body !== undefined ? Buffer.from(JSON.stringify(opts.body), 'utf8') : null;
+      const req = {
+        method: opts?.method || 'GET',
+        url: urlPath,
+        headers: { ...(opts?.headers || {}) },
+        [Symbol.asyncIterator]: async function* () {
+          if (payload) yield payload;
+        },
+      } as unknown as IncomingMessage;
+      const res = {
+        writeHead(code: number) {
+          status = code;
+          return this;
+        },
+        setHeader() {
+          return this;
+        },
+        end(body?: string | Buffer) {
+          if (body) chunks.push(Buffer.isBuffer(body) ? body : Buffer.from(body));
+        },
+      } as unknown as ServerResponse;
+      await handler(req, res);
+      const raw = Buffer.concat(chunks).toString('utf8');
+      let json: unknown = null;
+      try {
+        json = JSON.parse(raw);
+      } catch {
+        // binary/html
+      }
+      return { status, json, raw };
+    };
+
+    // Restrict k8s-pod-triage to group "platform-eng"
+    const setAcc = await callWithHeaders('/api/v1/skills/k8s-pod-triage/access', {
+      method: 'PUT',
+      headers: { 'x-dev-user': 'admin1', 'x-dev-role': 'admin' },
+      body: { allowedGroups: ['platform-eng'] },
+    });
+    assert.equal(setAcc.status, 200);
+    assert.deepEqual((setAcc.json as { allowedGroups: string[] }).allowedGroups, ['platform-eng']);
+
+    // Viewer outside "platform-eng" cannot see skill in catalog, marketplace, files, archive, or MCP
+    const viewerCat = await callWithHeaders('/api/v1/catalog', {
+      headers: { 'x-dev-user': 'bob', 'x-dev-role': 'viewer' },
+    });
+    assert.equal((viewerCat.json as { skills: Array<{ name: string }> }).skills.length, 0);
+
+    const viewerFile = await callWithHeaders('/api/v1/skills/k8s-pod-triage/files/SKILL.md', {
+      headers: { 'x-dev-user': 'bob', 'x-dev-role': 'viewer' },
+    });
+    assert.equal(viewerFile.status, 403);
+
+    const viewerMkt = await callWithHeaders('/marketplace/claude/.claude-plugin/marketplace.json', {
+      headers: { 'x-dev-user': 'bob', 'x-dev-role': 'viewer' },
+    });
+    assert.equal((viewerMkt.json as { plugins: unknown[] }).plugins.length, 0);
+
+    const viewerZip = await callWithHeaders(`/marketplace/archives/${encodeURIComponent(promoted.release.digest)}.zip`, {
+      headers: { 'x-dev-user': 'bob', 'x-dev-role': 'viewer' },
+    });
+    assert.equal(viewerZip.status, 403);
+
+    const mcpDenied = (await handleMcpJsonRpc(
+      { id: 11, method: 'tools/call', params: { name: 'load_skill', arguments: { name: 'k8s-pod-triage', scope: 'shared' } } },
+      { username: 'bob', groups: ['viewer'], role: 'viewer', isAdmin: false, canPublish: false, authType: 'dev' },
+      hub
+    )) as { result: { isError?: boolean; content: Array<{ text: string }> } };
+    assert.equal(mcpDenied.result.isError, true);
+    assert.match(mcpDenied.result.content[0].text, /Forbidden/);
+
+    // Member of "/platform-eng" (Keycloak-style path) CAN view catalog, read SKILL.md, and download archive
+    const memberCat = await callWithHeaders('/api/v1/catalog', {
+      headers: { 'x-dev-user': 'carol', 'x-dev-role': '/platform-eng' },
+    });
+    assert.equal((memberCat.json as { skills: Array<{ name: string; allowedGroups: string[] }> }).skills.length, 1);
+    assert.deepEqual(
+      (memberCat.json as { skills: Array<{ name: string; allowedGroups: string[] }> }).skills[0].allowedGroups,
+      ['platform-eng']
+    );
+
+    const memberFile = await callWithHeaders('/api/v1/skills/k8s-pod-triage/files/SKILL.md', {
+      headers: { 'x-dev-user': 'carol', 'x-dev-role': '/platform-eng' },
+    });
+    assert.equal(memberFile.status, 200);
+
+    const memberZip = await callWithHeaders(`/marketplace/archives/${encodeURIComponent(promoted.release.digest)}.zip`, {
+      headers: { 'x-dev-user': 'carol', 'x-dev-role': '/platform-eng' },
+    });
+    assert.equal(memberZip.status, 200);
+
+    // Clear restriction -> viewer can access again
+    const clearAcc = await callWithHeaders('/api/v1/skills/k8s-pod-triage/access', {
+      method: 'PUT',
+      headers: { 'x-dev-user': 'admin1', 'x-dev-role': 'admin' },
+      body: { allowedGroups: [] },
+    });
+    assert.equal(clearAcc.status, 200);
+    const viewerCatAfter = await callWithHeaders('/api/v1/catalog', {
+      headers: { 'x-dev-user': 'bob', 'x-dev-role': 'viewer' },
+    });
+    assert.equal((viewerCatAfter.json as { skills: Array<{ name: string }> }).skills.length, 1);
+
     await storage.close();
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
