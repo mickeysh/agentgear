@@ -161,6 +161,7 @@ export function ActivityView(props: {
               { id: 'plugin.', label: 'Plugins' },
               { id: 'promotion.', label: 'Approvals' },
               { id: 'mcp.', label: 'MCP' },
+              { id: 'agent.', label: 'Agents' },
               { id: 'draft.', label: 'Drafts' },
               { id: 'settings.', label: 'Settings' },
               { id: 'token.', label: 'Tokens' },
@@ -184,24 +185,52 @@ export function ActivityView(props: {
                   key={l.id}
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: '150px 155px 1fr 145px',
-                    gap: 10,
+                    gridTemplateColumns: 'minmax(210px, 240px) minmax(150px, 190px) minmax(0, 1fr) 150px',
+                    gap: 14,
                     alignItems: 'center',
-                    padding: '8px 10px',
+                    padding: '8px 12px',
                     borderRadius: 8,
                     background: 'var(--ag-field)',
                     border: '1px solid var(--ag-line)',
                     fontSize: 12.5,
                   }}
                 >
-                  <span className="mono" style={{ color: 'var(--ag-accent)' }}>{l.action}</span>
-                  <span style={{ color: 'var(--ag-ink)' }}>
+                  <span
+                    className="mono"
+                    title={l.action}
+                    style={{
+                      color: 'var(--ag-accent)',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {l.action}
+                  </span>
+                  <span
+                    title={`${l.actor} (${l.actorRole})`}
+                    style={{
+                      color: 'var(--ag-ink)',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
                     {l.actor} <span style={{ color: 'var(--ag-ink-3)', fontSize: 11 }}>({l.actorRole})</span>
                   </span>
-                  <span className="mono" style={{ color: 'var(--ag-ink-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  <span
+                    className="mono"
+                    title={l.targetId}
+                    style={{
+                      color: 'var(--ag-ink-2)',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
                     {l.targetId}
                   </span>
-                  <span style={{ color: 'var(--ag-ink-3)', fontSize: 11.5, textAlign: 'right' }}>
+                  <span style={{ color: 'var(--ag-ink-3)', fontSize: 11.5, textAlign: 'right', whiteSpace: 'nowrap' }}>
                     {new Date(l.createdAt).toLocaleString()}
                   </span>
                 </div>
