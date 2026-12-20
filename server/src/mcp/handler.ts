@@ -150,7 +150,7 @@ export async function handleMcpJsonRpc(
     return ok(id, {
       protocolVersion: '2025-03-26',
       capabilities: { tools: {} },
-      serverInfo: { name: 'agentgear', version: '0.1.0' },
+      serverInfo: { name: 'agentgear', version: '0.2.0' },
     });
   }
 

@@ -1,25 +1,35 @@
 # AgentGear
 
-**Vendor-neutral, OCI-native Agent Skills & MCP Hub** implementing the [NVIDIA Agent Package Specification (`agent.package/v1`)](https://github.com/NVIDIA/agent-package-spec) and the [Agent Skills Specification (`agentskills.io`)](https://agentskills.io/specification).
+**Vendor-neutral, OCI-native Agent Skills, Plugins, MCP & A2A Agent Hub** implementing the [NVIDIA Agent Package Specification (`agent.package/v1`)](https://github.com/NVIDIA/agent-package-spec), the [Agent Skills Specification (`agentskills.io`)](https://agentskills.io/specification), the [Official MCP Registry](https://github.com/modelcontextprotocol/registry), and [A2A AgentCard](https://github.com/google-a2a/A2A).
 
-Store immutable, versioned skill packages in any OCI 1.1 registry (Harbor, GHCR, ACR, ECR, Zot) and distribute them across **Claude Code, Cursor, VS Code, Grok Build**, and autonomous runtime agents — with **zero custom client CLI required**.
+Store immutable, cryptographically signed skill and multi-skill plugin packages in any OCI 1.1 registry (Harbor, GHCR, ACR, ECR, Zot) and distribute them across **Claude Code, Cursor, VS Code, Grok Build**, and autonomous runtime agents — with **zero custom client CLI required**.
 
 ---
 
-## Features
+## Key Features
 
-- **NVIDIA APS v1 (`agent.package/v1`) Packager & Verifier (`@agentgear/core`)**
-  - Deterministic POSIX USTAR `.tar.gz` payload under `payload/` (no symlinks, hardlinks, or path traversal).
-  - Standard OCI 1.1 Distribution client (`application/vnd.agentpackage.skill.v1`).
-  - Built-in secret, dangerous-script, and prompt-injection linter before publish.
-  - Content-addressed read-only install store + `agent.package.install/v1` drift verification.
-- **Zero-CLI IDE Distribution (`@agentgear/server`)**
-  - **Streamable HTTP MCP Server (`/mcp`)** with RFC 9728 OAuth 2.1 Protected Resource Metadata (`/.well-known/oauth-protected-resource`) for Claude Code, Cursor, VS Code, and Grok Build.
-  - **Claude Code Native Plugin Marketplace** (`/marketplace/claude/.claude-plugin/marketplace.json` + on-the-fly `.zip` plugin archives).
-  - **Official MCP Registry Federation (`MCP_REGISTRY_URL`)** with editable metadata overrides and reverse-linked skills.
-  - **Runtime Agent API + SSE** (`/api/v1/catalog`, `/api/v1/drafts`, `/api/v1/events`) with OIDC JWKS, Authorization Code PKCE SSO, and `X-Act-As` service-token delegation.
-- **Web Console (`@agentgear/web`)**
-  - Home KPI dashboard, Skill Catalog with Markdown viewer & **revision diff compare**, My Drafts & Editor, federated MCP Catalog with sidebar metadata editor, and guided Connect IDEs onboarding.
+### Packaging & Supply-Chain Security (`@agentgear/core`)
+- **NVIDIA APS v1 (`skill.v1` & `plugin.v1`):** Deterministic POSIX USTAR `.tar.gz` packager and fail-closed extractor (rejects symlinks, hardlinks, path traversal, and decompression bombs) with full SHA-256 file inventory verification.
+- **APS §13 Cryptographic Signing & OCI 1.1 Referrers:** Zero-dependency Ed25519 **DSSE v1** in-toto approval and external evaluation attestations pushed as standard OCI 1.1 Referrers (`application/vnd.agentpackage.signature.v1`, `application/vnd.agentpackage.eval.v1`) with live cryptographic verification.
+- **Security Linter:** Blocks leaked secrets, dangerous shell patterns (`curl | bash`), and prompt-injection payloads before publish.
+- **Content-Addressed Install Store:** Read-only local materialization with `agent.package.install/v1` drift detection.
+
+### Zero-CLI IDE Distribution & Governance (`@agentgear/server`)
+- **Built-in Streamable HTTP MCP Server (`/mcp`):** RFC 9728 OAuth 2.1 Protected Resource Metadata (`/.well-known/oauth-protected-resource`) for **Claude Code, Cursor, VS Code, and Grok Build** exposing `search_skills`, `load_skill`, `read_skill_resource`, `save_skill`, `promote_skill`, `list_plugins`, `verify_skill_signature`, and `list_agents`.
+- **Claude Code Native Plugin Marketplace:** Serves `/.claude-plugin/marketplace.json` + on-the-fly `.zip` archives for both individual skills and multi-skill `plugin.v1` bundles.
+- **Official MCP Registry Federation + Custom MCP Servers:** Federates any `MCP_REGISTRY_URL` (`/v0/servers`), supports editable metadata overlays, and allows registering custom Streamable HTTP / SSE MCP servers directly in the hub.
+- **A2A `AgentCard` Registry:** Register AI agents manually or 1-click import from `/.well-known/agent-card.json`, link their consumed skills & MCP servers, and serve standard `agent-card.json` exports.
+- **Enterprise Auth, 3-Tier RBAC & Governance:**
+  - Generic OIDC JWKS + Authorization Code PKCE browser SSO (`HttpOnly` signed session cookie) + UI-managed SHA-256-hashed scoped service tokens (`X-Act-As`).
+  - **3-Tier RBAC (`admin`, `operator`, `viewer`)** with OIDC group mapping and instant per-user role overrides.
+  - **Promotion Approval Workflow**, **Audit Log**, **Skill Usage & Adoption Analytics**, **External Eval Attestations**, and Admin **Skill Deprecation**.
+
+### Web Console (`@agentgear/web`)
+- **Home KPI Dashboard** (Published Skills, Signed Skills, Plugin Bundles, MCP Servers, Drafts, OCI Registry).
+- **Skill Catalog & Inspector:** Highlighted Markdown playbook viewer, revision history & **Diff Compare**, live OCI 1.1 Referrer signature verification, and external eval records.
+- **Plugin Bundles, MCP Catalog & A2A Agents:** Compact tile views with opaque right-hand overlay drawers for inspecting, editing, and creating artifacts.
+- **Interactive Relationship Dependency Graph:** Interactive pan/zoom SVG topology flowing Right → Left (**A2A Agents → Plugin Bundles → Published Skills → MCP Servers**) with **Clustered Overview**, **Expand-on-Click** groups, **Focus / Ego Mode**, **Barycenter Y-ordering**, and strict directed path highlighting.
+- **Guided Connect IDEs Onboarding** & **Settings / RBAC / Service Tokens** console.
 
 ---
 
@@ -86,7 +96,7 @@ grok mcp add --transport http agentgear https://<your-agentgear-host>/mcp
 | Variable | Default | Description |
 |---|---|---|
 | `PORT` | `8090` | HTTP listen port |
-| `DATA_DIR` | `./data` | SQLite database directory (`agentgear.db`) |
+| `DATA_DIR` | `./data` | SQLite DB & auto-generated Ed25519 signing key directory |
 | `PUBLIC_URL` | `http://localhost:8090` | External URL used for OIDC callbacks and marketplace links |
 | `OCI_REGISTRY` | `localhost:5000` | OCI 1.1 registry hostname |
 | `OCI_REPO_PREFIX` | `skills` | OCI repository prefix (`<registry>/<prefix>/<skill-name>`) |
@@ -95,9 +105,11 @@ grok mcp add --transport http agentgear https://<your-agentgear-host>/mcp
 | `AUTH_MODE` | `dev` | `oidc` (production) or `dev` (local development) |
 | `OIDC_ISSUER` | — | OIDC issuer URL (e.g. Keycloak, Okta, Auth0) |
 | `OIDC_CLIENT_ID` | `agentgear` | Public PKCE OIDC client ID for browser SSO |
-| `PUBLISHER_GROUPS` | `admin,publishers` | Comma-separated OIDC groups allowed to promote drafts to OCI |
-| `SERVICE_TOKENS` | — | Comma-separated bearer tokens allowed to use `X-Act-As` |
-| `PUBLIC_CATALOG` | `true` | Allow unauthenticated read-only access to published catalog |
+| `ADMIN_GROUPS` | `admin` | Comma-separated OIDC groups granted `admin` role |
+| `OPERATOR_GROUPS` | `admin,operators,publishers` | Comma-separated OIDC groups granted `operator` role |
+| `SERVICE_TOKENS` | — | Comma-separated bootstrap bearer tokens allowed to use `X-Act-As` |
+| `SIGNING_PRIVATE_KEY` | — | Optional Ed25519/ECDSA PEM private key (auto-generated if omitted) |
+| `PUBLIC_CATALOG` | `true` | Allow unauthenticated read-only access to published catalogs |
 | `MCP_REGISTRY_URL` | — | Optional Official MCP Registry base URL to federate |
 | `MARKETPLACE_NAME` | `agentgear` | Claude Code marketplace identifier |
 
@@ -105,7 +117,7 @@ grok mcp add --transport http agentgear https://<your-agentgear-host>/mcp
 
 ## Kubernetes / Helm Deployment
 
-A production-ready Helm chart is included under [`deploy/helm/agentgear`](deploy/helm/agentgear):
+A Helm chart is included under [`deploy/helm/agentgear`](deploy/helm/agentgear):
 
 ```bash
 helm install agentgear deploy/helm/agentgear \
@@ -121,9 +133,9 @@ helm install agentgear deploy/helm/agentgear \
 ## Architecture
 
 ```
-packages/core/   Zero-dependency APS v1 packager, tar/gzip, linter, OCI 1.1 client, install store
-server/          Node 26 HTTP API, SQLite WAL storage, OIDC PKCE + JWKS auth, /mcp, Claude marketplace
-web/             React + Vite dark-mode console (Home, Skills, Drafts, MCP Catalog, Connect IDEs)
+packages/core/   Zero-dependency APS v1 skill/plugin packager, Ed25519 DSSE signing, linter, OCI 1.1 client
+server/          Node 26 HTTP API, SQLite WAL storage, OIDC PKCE + 3-tier RBAC, /mcp, Claude marketplace
+web/             React + Vite console (Home, Skills, Bundles, MCPs, A2A Agents, Dependency Graph, Settings)
 scripts/         CLI helpers for bulk publishing & flat-skill migration
 deploy/          Dockerfile (node:26-alpine), docker-compose.yml, Helm chart
 ```

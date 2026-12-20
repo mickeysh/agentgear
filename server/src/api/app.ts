@@ -157,7 +157,7 @@ export function createRequestHandler(deps: {
       if (method === 'GET' && path === '/api/v1/info') {
         sendJson(res, 200, {
           service: 'agentgear',
-          version: '0.1.0',
+          version: '0.2.0',
           publicUrl: hub.cfg.publicUrl,
           ociRegistry: hub.cfg.ociRegistry,
           ociRepoPrefix: hub.cfg.ociRepoPrefix,
