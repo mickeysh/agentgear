@@ -37,20 +37,47 @@ npm start -w @agentgear/server
 
 ## Option 3: Kubernetes / Helm
 
-Deploy the included Helm chart under `deploy/helm/agentgear`:
+Deploy the unified Helm chart under `deploy/helm/agentgear`. Choose your Official MCP Registry integration mode via `mcpRegistry.mode`:
 
-```bash
-helm install agentgear deploy/helm/agentgear \
-  --namespace agentgear --create-namespace \
-  --set image.repository=ghcr.io/mickeysh/agentgear \
-  --set image.tag=0.2.0 \
-  --set env.PUBLIC_URL=https://agentgear.example.com \
-  --set env.OCI_REGISTRY=harbor.example.com \
-  --set env.OCI_REPO_PREFIX=skills \
-  --set env.AUTH_MODE=oidc \
-  --set env.OIDC_ISSUER=https://idp.example.com/realms/main \
-  --set env.OIDC_CLIENT_ID=agentgear
-```
+- `none` *(default)* — standalone AgentGear with SQLite (or Postgres if `postgres.enabled=true`).
+- `external` — federate an existing Official MCP Registry at `mcpRegistry.externalUrl`.
+- `bundled` — deploy AgentGear + Official MCP Registry + a single shared PostgreSQL database (`public` schema for MCP Registry, `agentgear` schema for AgentGear).
+
+=== "Standalone / External Registry"
+
+    ```bash
+    helm install agentgear deploy/helm/agentgear \
+      --namespace agentgear --create-namespace \
+      --set config.publicUrl=https://agentgear.example.com \
+      --set config.ociRegistry=harbor.example.com \
+      --set config.ociRepoPrefix=skills \
+      --set config.authMode=oidc \
+      --set config.oidcIssuer=https://idp.example.com/realms/main \
+      --set mcpRegistry.mode=external \
+      --set mcpRegistry.externalUrl=https://registry.example.com
+    ```
+
+=== "Unified Bundled Registry + Shared Postgres"
+
+    ```bash
+    helm install agentgear deploy/helm/agentgear \
+      --namespace agentgear --create-namespace \
+      --set config.publicUrl=https://agentgear.example.com \
+      --set config.ociRegistry=harbor.example.com \
+      --set config.ociRepoPrefix=skills \
+      --set config.authMode=oidc \
+      --set config.oidcIssuer=https://idp.example.com/realms/main \
+      --set mcpRegistry.mode=bundled \
+      --set mcpRegistry.bundled.seedConfigMap=mcp-registry-seed \
+      --set config.iconsConfigMap=agentgear-icons \
+      --set existingSecret=agentgear-secrets
+    ```
+
+!!! tip "Migrating SQLite → PostgreSQL"
+    If you previously ran AgentGear with SQLite and later switch to `DATABASE_URL`, run the idempotent migration script to copy all 12 tables with zero data loss:
+    ```bash
+    SQLITE_PATH=/data/agentgear.db DATABASE_URL=postgres://... node scripts/migrate-sqlite-to-pg.mjs
+    ```
 
 !!! tip "Internal CA Certificates"
     If your OCI registry uses a private CA, mount the CA certificate and set `NODE_EXTRA_CA_CERTS=/etc/ca/ca.crt` on the AgentGear pod.

@@ -27,7 +27,8 @@ Store immutable, cryptographically signed skill and multi-skill plugin packages 
 ### Zero-CLI IDE Distribution & Governance (`@agentgear/server`)
 - **Built-in Streamable HTTP MCP Server (`/mcp`):** RFC 9728 OAuth 2.1 Protected Resource Metadata (`/.well-known/oauth-protected-resource`) for **Claude Code, Cursor, VS Code, and Grok Build** exposing `search_skills`, `load_skill`, `read_skill_resource`, `save_skill`, `promote_skill`, `list_plugins`, `verify_skill_signature`, and `list_agents`.
 - **Claude Code Native Plugin Marketplace:** Serves `/.claude-plugin/marketplace.json` + on-the-fly `.zip` archives for both individual skills and multi-skill `plugin.v1` bundles.
-- **Official MCP Registry Federation + Custom MCP Servers:** Federates any `MCP_REGISTRY_URL` (`/v0/servers`), supports editable metadata overlays, and allows registering custom Streamable HTTP / SSE MCP servers directly in the hub.
+- **Official MCP Registry Marketplace API & Federation:** Serves the standard Official MCP Registry REST API (`/v0/servers`, `/v0.1/servers`, `/v0.1/servers/:encodedName/versions[/latest]`, `/icons/*`) directly from AgentGear — merging federated upstream servers (`MCP_REGISTRY_URL`), live UI metadata overlays, and hub-registered custom MCP servers so IDEs like VS Code can point `chat.mcp.gallery.serviceUrl` straight at AgentGear.
+- **Pluggable Storage (SQLite WAL or Shared PostgreSQL):** Zero-dependency `node:sqlite` WAL by default, or set `DATABASE_URL` to use PostgreSQL (isolated in schema `agentgear`) so AgentGear and a bundled Official MCP Registry share a single database. Includes [`scripts/migrate-sqlite-to-pg.mjs`](scripts/migrate-sqlite-to-pg.mjs).
 - **A2A `AgentCard` Registry:** Register AI agents manually or 1-click import from `/.well-known/agent-card.json`, link their consumed skills & MCP servers, and serve standard `agent-card.json` exports.
 - **Enterprise Auth, 3-Tier RBAC & Governance:**
   - Generic OIDC JWKS + Authorization Code PKCE browser SSO (`HttpOnly` signed session cookie) + UI-managed SHA-256-hashed scoped service tokens (`X-Act-As`).
@@ -82,7 +83,7 @@ claude plugin marketplace add https://<your-agentgear-host>/marketplace/claude/.
 }
 ```
 
-### VS Code (`.vscode/mcp.json`)
+### VS Code (`.vscode/mcp.json` & MCP Gallery)
 ```json
 {
   "servers": {
@@ -91,6 +92,13 @@ claude plugin marketplace add https://<your-agentgear-host>/marketplace/claude/.
       "url": "https://<your-agentgear-host>/mcp"
     }
   }
+}
+```
+Enable 1-click MCP installs directly from AgentGear in VS Code `settings.json`:
+```json
+{
+  "chat.mcp.gallery.enabled": true,
+  "chat.mcp.gallery.serviceUrl": "https://<your-agentgear-host>"
 }
 ```
 
@@ -107,6 +115,8 @@ grok mcp add --transport http agentgear https://<your-agentgear-host>/mcp
 |---|---|---|
 | `PORT` | `8090` | HTTP listen port |
 | `DATA_DIR` | `./data` | SQLite DB & auto-generated Ed25519 signing key directory |
+| `DATABASE_URL` | — | Optional PostgreSQL connection string (uses isolated `agentgear` schema; defaults to SQLite when unset) |
+| `ICONS_DIR` | — | Optional directory of static PNG/SVG MCP icons served at `GET /icons/*` |
 | `PUBLIC_URL` | `http://localhost:8090` | External URL used for OIDC callbacks and marketplace links |
 | `OCI_REGISTRY` | `localhost:5000` | OCI 1.1 registry hostname |
 | `OCI_REPO_PREFIX` | `skills` | OCI repository prefix (`<registry>/<prefix>/<skill-name>`) |
@@ -127,15 +137,28 @@ grok mcp add --transport http agentgear https://<your-agentgear-host>/mcp
 
 ## Kubernetes / Helm Deployment
 
-A Helm chart is included under [`deploy/helm/agentgear`](deploy/helm/agentgear):
+A unified Helm chart is included under [`deploy/helm/agentgear`](deploy/helm/agentgear) supporting three Official MCP Registry deployment modes (`none`, `external`, or `bundled` with a shared PostgreSQL database):
 
 ```bash
+# Standalone (SQLite) or connecting to an existing Official MCP Registry (mode=external)
 helm install agentgear deploy/helm/agentgear \
   --namespace agentgear --create-namespace \
-  --set env.PUBLIC_URL=https://agentgear.example.com \
-  --set env.OCI_REGISTRY=harbor.example.com \
-  --set env.AUTH_MODE=oidc \
-  --set env.OIDC_ISSUER=https://idp.example.com/realms/main
+  --set config.publicUrl=https://agentgear.example.com \
+  --set config.ociRegistry=harbor.example.com \
+  --set config.authMode=oidc \
+  --set config.oidcIssuer=https://idp.example.com/realms/main \
+  --set mcpRegistry.mode=external \
+  --set mcpRegistry.externalUrl=https://registry.example.com
+
+# Unified all-in-one deployment (AgentGear + bundled Official MCP Registry + shared PostgreSQL)
+helm install agentgear deploy/helm/agentgear \
+  --namespace agentgear --create-namespace \
+  --set config.publicUrl=https://agentgear.example.com \
+  --set config.ociRegistry=harbor.example.com \
+  --set config.authMode=oidc \
+  --set config.oidcIssuer=https://idp.example.com/realms/main \
+  --set mcpRegistry.mode=bundled \
+  --set existingSecret=agentgear-secrets
 ```
 
 ---
@@ -144,10 +167,10 @@ helm install agentgear deploy/helm/agentgear \
 
 ```
 packages/core/   Zero-dependency APS v1 skill/plugin packager, Ed25519 DSSE signing, linter, OCI 1.1 client
-server/          Node 26 HTTP API, SQLite WAL storage, OIDC PKCE + 3-tier RBAC, /mcp, Claude marketplace
+server/          Node 26 HTTP API, SQLite WAL / PostgreSQL storage, OIDC PKCE + RBAC, /mcp, /v0.1/servers, Claude marketplace
 web/             React + Vite console (Home, Skills, Bundles, MCPs, A2A Agents, Dependency Graph, Settings)
-scripts/         CLI helpers for bulk publishing & flat-skill migration
-deploy/          Dockerfile (node:26-alpine), docker-compose.yml, Helm chart
+scripts/         CLI helpers for bulk publishing, flat-skill migration, and SQLite -> PostgreSQL migration
+deploy/          Dockerfile (node:26-alpine), docker-compose.yml, unified Helm chart (optional bundled MCP Registry & Postgres)
 ```
 
 ---

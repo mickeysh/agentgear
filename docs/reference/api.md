@@ -45,6 +45,15 @@ Protected by OIDC Bearer JWT (advertised via RFC 9728 `/.well-known/oauth-protec
 | `DELETE /api/v1/agents/:id` | Admin | Delete a registered agent |
 | `GET /api/v1/graph` | Public* | Resolved BOM dependency graph (`nodes[]`, `edges[]`) |
 
+### Official MCP Registry Marketplace API & Static Icons
+| Method & Path | Access | Description |
+|---|---|---|
+| `GET /v0/health`, `GET /v0.1/health` | Public | Official MCP Registry health probe |
+| `GET /v0/servers`, `GET /v0.1/servers` | Public | Merged MCP catalog in Official MCP Registry envelope (`?search=`, `?limit=`) |
+| `GET /v0.1/servers/:encodedName/versions` | Public | List versions for a `%2F`-encoded server name (e.g. `com.example%2Fk8s-mcp`) |
+| `GET /v0.1/servers/:encodedName/versions/latest` | Public | Latest Official MCP Registry server envelope (used by VS Code MCP Gallery) |
+| `GET /icons/*` | Public | Static PNG/SVG MCP icons served from `ICONS_DIR` |
+
 ### Drafts, Approvals, Analytics, Audit & Settings
 | Method & Path | Access | Description |
 |---|---|---|

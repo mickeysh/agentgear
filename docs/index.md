@@ -14,7 +14,7 @@ AgentGear implements four open standards under one lightweight control plane:
 
 - **[NVIDIA Agent Package Specification (`agent.package/v1`)](https://github.com/NVIDIA/agent-package-spec)** — immutable `skill.v1` and `plugin.v1` OCI 1.1 artifacts with SHA-256 file inventories and OCI 1.1 Referrer attestations.
 - **[Agent Skills Specification (`agentskills.io`)](https://agentskills.io/specification)** — portable `SKILL.md` playbooks with YAML frontmatter, references, scripts, and assets.
-- **[Official MCP Registry](https://github.com/modelcontextprotocol/registry)** — federate `/v0/servers` alongside hub-registered custom MCP servers.
+- **[Official MCP Registry](https://github.com/modelcontextprotocol/registry)** — expose `/v0/servers` & `/v0.1/servers` natively (merging federated upstream servers, live UI overlays, and custom MCPs) and optionally deploy the Official MCP Registry bundled in the same Helm chart and PostgreSQL database.
 - **[A2A `AgentCard`](https://github.com/google-a2a/A2A)** — import and serve `/.well-known/agent-card.json` records for autonomous agents.
 
 ---
@@ -31,11 +31,11 @@ flowchart LR
   end
 
   subgraph Hub["AgentGear Server (Node 26)"]
-    API["REST / SSE / Web UI"]
+    API["REST / SSE / Web UI<br/>+ /v0.1/servers & /icons/*"]
     MCP["Built-in /mcp Server<br/>(OAuth 2.1 + PKCE)"]
     MKT["Claude HTTP Marketplace<br/>(.zip archives)"]
     SIGN["Ed25519 DSSE Signer<br/>(APS §13)"]
-    DB[("SQLite WAL<br/>Drafts · RBAC · Audit · Evals")]
+    DB[("SQLite WAL or PostgreSQL<br/>Drafts · RBAC · Audit · Evals")]
   end
 
   subgraph Infra["Open Standards Backends"]

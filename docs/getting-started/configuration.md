@@ -10,6 +10,8 @@ AgentGear is configured entirely via environment variables (with runtime overrid
 | `HOST` | `0.0.0.0` | HTTP bind address |
 | `PUBLIC_URL` | `http://localhost:8090` | External base URL used for OIDC callbacks, RFC 9728 metadata, and marketplace links |
 | `DATA_DIR` | `./data` | Persistent directory for `agentgear.db` (SQLite WAL), local store, and auto-generated Ed25519 signing keys |
+| `DATABASE_URL` | — | Optional PostgreSQL connection string (`postgres://...`). When set, AgentGear uses `PostgresStorageProvider` isolated in schema `agentgear` (safe to share one DB with Official MCP Registry's `public` schema). Defaults to SQLite WAL when unset. |
+| `ICONS_DIR` | — | Optional directory of static PNG/SVG MCP server icons served at `GET /icons/*` with `Cache-Control: public, max-age=3600` |
 | `OCI_REGISTRY` | `localhost:5000` | OCI 1.1 registry hostname (Harbor, GHCR, ACR, ECR, Zot) |
 | `OCI_REPO_PREFIX` | `skills` | Repository prefix (`<registry>/<prefix>/<skill-name>`) |
 | `OCI_USERNAME` / `OCI_PASSWORD` | — | Registry credentials (robot account recommended) |

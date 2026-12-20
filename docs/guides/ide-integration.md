@@ -43,11 +43,11 @@ AgentGear requires **zero custom client CLI** on developer machines. Every suppo
     }
     ```
 
-    If you also run a private Official MCP Registry, enable 1-click gallery installs in VS Code `settings.json`:
+    Enable 1-click MCP gallery installs directly from AgentGear in VS Code `settings.json` (serves federated, overridden, and custom MCP servers via `/v0.1/servers`):
     ```json
     {
       "chat.mcp.gallery.enabled": true,
-      "chat.mcp.gallery.serviceUrl": "https://<your-mcp-registry-host>"
+      "chat.mcp.gallery.serviceUrl": "https://<your-agentgear-host>"
     }
     ```
 

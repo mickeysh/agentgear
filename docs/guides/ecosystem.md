@@ -1,8 +1,10 @@
 # MCP Federation, A2A Agents & Dependency Graph
 
-## Official MCP Registry Federation + Custom MCPs
+## Official MCP Registry Marketplace API & Federation
 
-- Set `MCP_REGISTRY_URL` to federate any [Official MCP Registry](https://github.com/modelcontextprotocol/registry) (`/v0/servers`).
+- **Native Official MCP Registry API:** AgentGear exposes `/v0/servers`, `/v0.1/servers`, `/v0.1/servers/:encodedName/versions`, `/v0.1/servers/:encodedName/versions/latest`, `/v0.1/health`, and static `/icons/*` directly.
+- **Unified Merged Catalog:** Responses automatically merge federated upstream servers (`MCP_REGISTRY_URL`), live UI metadata overlays, and hub-registered custom MCP servers — so VS Code (`chat.mcp.gallery.serviceUrl`) and other clients see one consistent catalog from AgentGear.
+- **Flexible Deployment (`mcpRegistry.mode`):** Run standalone (`none`), connect to an existing registry (`external`), or deploy the Official MCP Registry bundled inside the AgentGear Helm chart sharing one PostgreSQL database (`bundled`).
 - **Metadata Overlays:** Operators and admins can enrich titles, descriptions, categories, owners, tags, and operational notes in the right-hand MCP drawer without modifying upstream registry manifests.
 - **Custom MCP Servers:** Click **+ Add MCP Server** on **MCP Catalog** (`POST /api/v1/mcp-catalog`) to register custom Streamable HTTP or SSE MCP servers directly in AgentGear.
 - **Reverse Skill Links:** Skills declaring `metadata.mcp_servers` are automatically cross-linked to their MCP servers.
