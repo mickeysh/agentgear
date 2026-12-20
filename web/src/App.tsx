@@ -309,7 +309,7 @@ export function App() {
 
   const [skillMd, setSkillMd] = useState(TEMPLATE_SKILL);
   const [mcpServersText, setMcpServersText] = useState('');
-  const [connectTab, setConnectTab] = useState<'claude' | 'cursor' | 'vscode' | 'grok' | 'oci'>('claude');
+  const [connectTab, setConnectTab] = useState<'claude' | 'cursor' | 'vscode' | 'grok' | 'registry' | 'oci'>('claude');
   const [status, setStatus] = useState<{ kind: 'ok' | 'err' | 'warn'; text: string } | null>(null);
   const [copiedKey, setCopiedKey] = useState<string>('');
   const skillSearchRef = useRef<HTMLInputElement | null>(null);
@@ -1728,6 +1728,7 @@ export function App() {
 
           {nav === 'connect' && (() => {
             const mcpUrl = `${origin}/mcp`;
+            const mcpRegistryEndpoint = `${origin}/v0.1/servers`;
             const marketplaceUrl = `${origin}/marketplace/claude/.claude-plugin/marketplace.json`;
             const ociBase = `${info?.ociRegistry || 'registry.example.com'}/${info?.ociRepoPrefix || 'skills'}`;
             const cursorConfig = JSON.stringify({ mcpServers: { agentgear: { url: mcpUrl } } }, null, 2);
@@ -1738,6 +1739,7 @@ export function App() {
               2
             );
             const sampleSkill = catalog[0]?.name || 'my-skill';
+            const sampleMcp = mcpServers[0]?.name || 'com.example/my-mcp';
 
             const renderSnippet = (id: string, label: string, code: string) => (
               <div className="snippet">
@@ -1774,6 +1776,15 @@ export function App() {
                   </div>
                   <div className="endpoint-card">
                     <div className="endpoint-head">
+                      <span className="endpoint-label">MCP Registry API</span>
+                      <button className="snippet-copy" onClick={() => copyText('ep-reg', mcpRegistryEndpoint)}>
+                        {copiedKey === 'ep-reg' ? 'Copied ✓' : 'Copy'}
+                      </button>
+                    </div>
+                    <div className="endpoint-val" title={mcpRegistryEndpoint}>{mcpRegistryEndpoint}</div>
+                  </div>
+                  <div className="endpoint-card">
+                    <div className="endpoint-head">
                       <span className="endpoint-label">OCI Skill Registry</span>
                       <button className="snippet-copy" onClick={() => copyText('ep-oci', ociBase)}>
                         {copiedKey === 'ep-oci' ? 'Copied ✓' : 'Copy'}
@@ -1789,6 +1800,7 @@ export function App() {
                     { id: 'cursor', label: 'Cursor' },
                     { id: 'vscode', label: 'VS Code' },
                     { id: 'grok', label: 'Grok Build' },
+                    { id: 'registry', label: 'MCP Registry' },
                     { id: 'oci', label: 'OCI / ORAS & API' },
                   ].map((t) => (
                     <button
@@ -1945,6 +1957,55 @@ export function App() {
                       <div className="connect-verify">
                         <strong>Verify in Grok Build</strong>
                         <span>Complete the OIDC browser prompt on first connect, then ask: “Search AgentGear skills and load <code className="md-inline-code">{sampleSkill}</code>.”</span>
+                      </div>
+                    </div>
+                  </section>
+                )}
+
+                {connectTab === 'registry' && (
+                  <section className="connect-panel">
+                    <div className="connect-panel-head">
+                      <div>
+                        <h3 className="connect-panel-title">Official MCP Registry API</h3>
+                        <p className="connect-panel-sub">
+                          AgentGear natively serves the Official MCP Registry <code className="md-inline-code">/v0.1/servers</code> API — merging federated servers, live UI metadata overlays, and hub-registered custom MCPs.
+                        </p>
+                      </div>
+                      <span className="pill ok">Official Registry v0.1</span>
+                    </div>
+                    <div className="connect-steps">
+                      <div className="connect-step">
+                        <div className="step-num">1</div>
+                        <div className="step-body">
+                          <h4 className="step-title">VS Code / Copilot 1-Click MCP Gallery</h4>
+                          <p className="step-desc">Add to VS Code <code className="md-inline-code">settings.json</code> to browse and install every MCP server in this catalog straight from the Extensions / MCP sidebar.</p>
+                          {renderSnippet('reg-vscode', 'settings.json', vscodeGallery)}
+                        </div>
+                      </div>
+                      <div className="connect-step">
+                        <div className="step-num">2</div>
+                        <div className="step-body">
+                          <h4 className="step-title">Query the Merged MCP Catalog via REST</h4>
+                          <p className="step-desc">Discover all MCP servers or fetch a single server’s latest Official Registry envelope (use <code className="md-inline-code">%2F</code> for the slash in the server name).</p>
+                          {renderSnippet(
+                            'reg-curl',
+                            'Terminal',
+                            `curl -sS ${origin}/v0.1/servers | jq '.servers[].server | {name, version, url: .remotes[0].url}'\ncurl -sS ${origin}/v0.1/servers/${encodeURIComponent(sampleMcp)}/versions/latest | jq .`
+                          )}
+                        </div>
+                      </div>
+                      <div className="connect-step">
+                        <div className="step-num">3</div>
+                        <div className="step-body">
+                          <h4 className="step-title">Explore Interactive Swagger UI (OpenAPI 3.1)</h4>
+                          <p className="step-desc">
+                            Browse and test every REST and Official MCP Registry endpoint live at{' '}
+                            <a href="/api/v1" target="_blank" rel="noreferrer" className="link-inline">
+                              {origin}/api/v1
+                            </a>{' '}
+                            (spec at <code className="md-inline-code">{origin}/api/v1/openapi.json</code>).
+                          </p>
+                        </div>
                       </div>
                     </div>
                   </section>

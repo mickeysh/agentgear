@@ -897,12 +897,12 @@ code, pre, .mono { font-family: var(--ag-font-mono); }
   display: flex;
   flex-direction: column;
   gap: 18px;
-  max-width: 960px;
+  max-width: 1080px;
 }
 
 .connect-endpoints {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 12px;
 }
 
