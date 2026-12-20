@@ -1,3 +1,4 @@
+{{- $useBundledPg := and (or .Values.postgres.enabled (eq .Values.mcpRegistry.mode "bundled")) (not .Values.postgres.existingDatabaseUrl) -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -59,6 +60,24 @@ spec:
               value: {{ .Values.config.marketplaceName | quote }}
             - name: MARKETPLACE_OWNER
               value: {{ .Values.config.marketplaceOwner | quote }}
+            {{- if eq .Values.mcpRegistry.mode "bundled" }}
+            - name: MCP_REGISTRY_URL
+              value: "http://{{ .Release.Name }}-mcp-registry:{{ .Values.mcpRegistry.bundled.port }}"
+            {{- else if and (eq .Values.mcpRegistry.mode "external") .Values.mcpRegistry.externalUrl }}
+            - name: MCP_REGISTRY_URL
+              value: {{ .Values.mcpRegistry.externalUrl | quote }}
+            {{- end }}
+            {{- if .Values.postgres.existingDatabaseUrl }}
+            - name: DATABASE_URL
+              value: {{ .Values.postgres.existingDatabaseUrl | quote }}
+            {{- else if and $useBundledPg .Values.postgres.password }}
+            - name: DATABASE_URL
+              value: "postgres://{{ .Values.postgres.username }}:{{ .Values.postgres.password }}@{{ .Release.Name }}-postgres:5432/{{ .Values.postgres.database }}?sslmode=disable"
+            {{- end }}
+            {{- if .Values.config.iconsConfigMap }}
+            - name: ICONS_DIR
+              value: "/icons"
+            {{- end }}
           {{- if .Values.existingSecret }}
           envFrom:
             - secretRef:
@@ -67,6 +86,11 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data
+            {{- if .Values.config.iconsConfigMap }}
+            - name: icons
+              mountPath: /icons
+              readOnly: true
+            {{- end }}
           livenessProbe:
             httpGet:
               path: /healthz
@@ -89,3 +113,8 @@ spec:
           {{- else }}
           emptyDir: {}
           {{- end }}
+        {{- if .Values.config.iconsConfigMap }}
+        - name: icons
+          configMap:
+            name: {{ .Values.config.iconsConfigMap }}
+        {{- end }}

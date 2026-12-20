@@ -27,6 +27,7 @@ COPY --from=build /app/packages/core/dist ./packages/core/dist
 COPY --from=build /app/server/package.json ./server/
 COPY --from=build /app/server/dist ./server/dist
 COPY --from=build /app/web/dist ./web/dist
+COPY scripts ./scripts
 
 RUN mkdir -p /data && chown -R 1000:1000 /data
 USER 1000:1000

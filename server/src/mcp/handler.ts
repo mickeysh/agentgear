@@ -176,7 +176,7 @@ export async function handleMcpJsonRpc(
       const includeDrafts = args.includeDrafts !== false;
       hub.recordUsage({ eventType: 'search_skills', client: 'mcp', actor: caller.username });
 
-      const shared = hub.listCatalog({ query, tag }).map((c) => ({
+      const shared = (await hub.listCatalog({ query, tag })).map((c) => ({
         scope: 'shared',
         name: c.name,
         title: c.title,
@@ -189,8 +189,7 @@ export async function handleMcpJsonRpc(
 
       const qLower = query?.trim().toLowerCase();
       const drafts = includeDrafts
-        ? hub
-            .listDrafts(caller.username)
+        ? (await hub.listDrafts(caller.username))
             .filter((d) => {
               if (tag && !d.tags.includes(tag.toLowerCase())) return false;
               if (!qLower) return true;
@@ -217,7 +216,7 @@ export async function handleMcpJsonRpc(
       if (!name) return ok(id, toolText('Missing required argument: name', true));
 
       if (scope === 'draft' || (scope === 'auto' && !version)) {
-        const draft = hub.getDraft(caller.username, name);
+        const draft = await hub.getDraft(caller.username, name);
         if (draft) {
           const skillMd = draft.files.find((f) => f.path === 'SKILL.md')?.content || '';
           return ok(
@@ -272,7 +271,7 @@ export async function handleMcpJsonRpc(
       if (!name || !relPath) return ok(id, toolText('Missing required arguments: name, path', true));
 
       if (!version) {
-        const draft = hub.getDraft(caller.username, name);
+        const draft = await hub.getDraft(caller.username, name);
         const draftFile = draft?.files.find((f) => f.path === relPath);
         if (draftFile) return ok(id, toolText(draftFile.content));
       }
@@ -295,7 +294,7 @@ export async function handleMcpJsonRpc(
           }))
         : [];
 
-      const saved = hub.upsertDraft({
+      const saved = await hub.upsertDraft({
         owner: caller.username,
         files: [{ path: 'SKILL.md', content: skillMd, encoding: 'utf8' }, ...extraFiles],
         tags: Array.isArray(args.tags) ? args.tags.map(String) : undefined,
@@ -327,7 +326,7 @@ export async function handleMcpJsonRpc(
 
     if (toolName === 'list_plugins') {
       const query = typeof args.query === 'string' ? args.query : undefined;
-      return ok(id, toolText(JSON.stringify({ plugins: hub.listPlugins({ query }) }, null, 2)));
+      return ok(id, toolText(JSON.stringify({ plugins: await hub.listPlugins({ query }) }, null, 2)));
     }
 
     if (toolName === 'verify_skill_signature') {
@@ -340,7 +339,7 @@ export async function handleMcpJsonRpc(
 
     if (toolName === 'list_agents') {
       const query = typeof args.query === 'string' ? args.query : undefined;
-      return ok(id, toolText(JSON.stringify({ agents: hub.listAgents({ query }) }, null, 2)));
+      return ok(id, toolText(JSON.stringify({ agents: await hub.listAgents({ query }) }, null, 2)));
     }
 
     return err(id, -32601, `Unknown tool: ${toolName}`);

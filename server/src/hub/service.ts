@@ -171,8 +171,8 @@ export class AgentGearHubService {
     };
   }
 
-  getRuntimeSettings(): HubRuntimeSettings {
-    const saved = this.storage.getSetting<Partial<HubRuntimeSettings>>('runtime') || {};
+  async getRuntimeSettings(): Promise<HubRuntimeSettings> {
+    const saved = (await this.storage.getSetting<Partial<HubRuntimeSettings>>('runtime')) || {};
     return {
       adminGroups: saved.adminGroups ?? this.cfg.adminGroups,
       operatorGroups: saved.operatorGroups ?? this.cfg.operatorGroups,
@@ -190,15 +190,15 @@ export class AgentGearHubService {
     };
   }
 
-  updateRuntimeSettings(patch: Partial<HubRuntimeSettings>, actor: string): HubRuntimeSettings {
-    const current = this.getRuntimeSettings();
+  async updateRuntimeSettings(patch: Partial<HubRuntimeSettings>, actor: string): Promise<HubRuntimeSettings> {
+    const current = await this.getRuntimeSettings();
     const merged: HubRuntimeSettings = {
       ...current,
       ...patch,
       linter: { ...current.linter, ...(patch.linter || {}) },
     };
-    this.storage.setSetting('runtime', merged, actor);
-    this.storage.recordAudit({
+    await this.storage.setSetting('runtime', merged, actor);
+    await this.storage.recordAudit({
       actor,
       actorRole: 'admin',
       action: 'settings.updated',
@@ -209,23 +209,23 @@ export class AgentGearHubService {
     return merged;
   }
 
-  getAllTrustedPublicKeys(): string[] {
-    const s = this.getRuntimeSettings();
+  async getAllTrustedPublicKeys(): Promise<string[]> {
+    const s = await this.getRuntimeSettings();
     return [this.signingPublicKeyPem, ...s.trustedPublicKeysPem];
   }
 
-  createServiceToken(opts: { name: string; role: CallerRole; createdBy: string }): { token: string; record: StoredServiceToken } {
+  async createServiceToken(opts: { name: string; role: CallerRole; createdBy: string }): Promise<{ token: string; record: StoredServiceToken }> {
     const id = `tok_${randomBytes(6).toString('hex')}`;
     const plaintext = `ag_svc_${randomBytes(24).toString('base64url')}`;
     const tokenHash = createHash('sha256').update(plaintext, 'utf8').digest('hex');
-    const record = this.storage.createServiceToken({
+    const record = await this.storage.createServiceToken({
       id,
       name: opts.name.trim(),
       tokenHash,
       role: opts.role,
       createdBy: opts.createdBy,
     });
-    this.storage.recordAudit({
+    await this.storage.recordAudit({
       actor: opts.createdBy,
       actorRole: 'admin',
       action: 'token.created',
@@ -236,10 +236,10 @@ export class AgentGearHubService {
     return { token: plaintext, record };
   }
 
-  revokeServiceToken(id: string, actor: string): boolean {
-    const deleted = this.storage.deleteServiceToken(id);
+  async revokeServiceToken(id: string, actor: string): Promise<boolean> {
+    const deleted = await this.storage.deleteServiceToken(id);
     if (deleted) {
-      this.storage.recordAudit({
+      await this.storage.recordAudit({
         actor,
         actorRole: 'admin',
         action: 'token.revoked',
@@ -250,40 +250,38 @@ export class AgentGearHubService {
     return deleted;
   }
 
-  listServiceTokens(): StoredServiceToken[] {
+  listServiceTokens(): Promise<StoredServiceToken[]> {
     return this.storage.listServiceTokens();
   }
 
-  listAuditLogs(opts?: { limit?: number; action?: string; actor?: string }): AuditLogEntry[] {
+  listAuditLogs(opts?: { limit?: number; action?: string; actor?: string }): Promise<AuditLogEntry[]> {
     return this.storage.listAuditLogs(opts);
   }
 
-  getUsageAnalytics(): UsageAnalyticsSummary {
+  getUsageAnalytics(): Promise<UsageAnalyticsSummary> {
     return this.storage.getUsageAnalytics();
   }
 
   recordUsage(input: { eventType: string; skillName?: string; client?: string; actor?: string }): void {
-    try {
-      this.storage.recordUsage(input);
-    } catch {
+    void this.storage.recordUsage(input).catch(() => {
       // non-fatal telemetry
-    }
+    });
   }
 
   // ---- Approval / Promotion Workflow ----
 
-  requestPromotion(opts: { owner: string; skillName: string; requestedVersion?: string; note?: string; actorRole: string }): PromotionRequestRecord {
-    const draft = this.storage.getDraft(opts.owner, opts.skillName);
+  async requestPromotion(opts: { owner: string; skillName: string; requestedVersion?: string; note?: string; actorRole: string }): Promise<PromotionRequestRecord> {
+    const draft = await this.storage.getDraft(opts.owner, opts.skillName);
     if (!draft) {
       throw new Error(`Personal draft "${opts.skillName}" not found for "${opts.owner}"`);
     }
-    const req = this.storage.createPromotionRequest({
+    const req = await this.storage.createPromotionRequest({
       owner: opts.owner,
       skillName: draft.name,
       requestedVersion: opts.requestedVersion?.trim() || undefined,
       note: opts.note?.trim() || undefined,
     });
-    this.storage.recordAudit({
+    await this.storage.recordAudit({
       actor: opts.owner,
       actorRole: opts.actorRole,
       action: 'promotion.requested',
@@ -294,7 +292,7 @@ export class AgentGearHubService {
     return req;
   }
 
-  listPromotionRequests(opts?: { status?: 'pending' | 'approved' | 'rejected'; owner?: string }): PromotionRequestRecord[] {
+  listPromotionRequests(opts?: { status?: 'pending' | 'approved' | 'rejected'; owner?: string }): Promise<PromotionRequestRecord[]> {
     return this.storage.listPromotionRequests(opts);
   }
 
@@ -305,7 +303,7 @@ export class AgentGearHubService {
     version?: string;
     reviewNote?: string;
   }): Promise<{ request: PromotionRequestRecord; release: PublishedSkillRelease }> {
-    const existing = this.storage.getPromotionRequest(opts.id);
+    const existing = await this.storage.getPromotionRequest(opts.id);
     if (!existing) throw new Error(`Promotion request #${opts.id} not found`);
     if (existing.status !== 'pending') throw new Error(`Promotion request #${opts.id} is already ${existing.status}`);
 
@@ -316,13 +314,13 @@ export class AgentGearHubService {
       publishedBy: opts.reviewer,
     });
 
-    const updated = this.storage.updatePromotionRequest(opts.id, {
+    const updated = (await this.storage.updatePromotionRequest(opts.id, {
       status: 'approved',
       reviewer: opts.reviewer,
       reviewNote: opts.reviewNote,
-    })!;
+    }))!;
 
-    this.storage.recordAudit({
+    await this.storage.recordAudit({
       actor: opts.reviewer,
       actorRole: opts.reviewerRole,
       action: 'promotion.approved',
@@ -334,23 +332,23 @@ export class AgentGearHubService {
     return { request: updated, release };
   }
 
-  rejectPromotionRequest(opts: {
+  async rejectPromotionRequest(opts: {
     id: number;
     reviewer: string;
     reviewerRole: string;
     reviewNote?: string;
-  }): PromotionRequestRecord {
-    const existing = this.storage.getPromotionRequest(opts.id);
+  }): Promise<PromotionRequestRecord> {
+    const existing = await this.storage.getPromotionRequest(opts.id);
     if (!existing) throw new Error(`Promotion request #${opts.id} not found`);
     if (existing.status !== 'pending') throw new Error(`Promotion request #${opts.id} is already ${existing.status}`);
 
-    const updated = this.storage.updatePromotionRequest(opts.id, {
+    const updated = (await this.storage.updatePromotionRequest(opts.id, {
       status: 'rejected',
       reviewer: opts.reviewer,
       reviewNote: opts.reviewNote,
-    })!;
+    }))!;
 
-    this.storage.recordAudit({
+    await this.storage.recordAudit({
       actor: opts.reviewer,
       actorRole: opts.reviewerRole,
       action: 'promotion.rejected',
@@ -363,7 +361,7 @@ export class AgentGearHubService {
   }
 
   async signAllUnsignedSkills(signer: string): Promise<{ signed: number; failed: number; total: number }> {
-    const catalog = this.storage.listCatalog();
+    const catalog = await this.storage.listCatalog();
     const unsigned = catalog.filter((c) => !c.signatureDigest);
     let signed = 0;
     let failed = 0;
@@ -378,14 +376,14 @@ export class AgentGearHubService {
     return { signed, failed, total: catalog.length };
   }
 
-  listCatalog(opts?: { query?: string; tag?: string; includeDeprecated?: boolean }): CatalogEntry[] {
+  listCatalog(opts?: { query?: string; tag?: string; includeDeprecated?: boolean }): Promise<CatalogEntry[]> {
     return this.storage.listCatalog(opts);
   }
 
-  deprecateSkill(opts: { name: string; version?: string; deprecated: boolean; actor: string; actorRole: string; reason?: string }): number {
-    const count = this.storage.setReleaseDeprecated(opts.name, opts.deprecated, opts.version);
+  async deprecateSkill(opts: { name: string; version?: string; deprecated: boolean; actor: string; actorRole: string; reason?: string }): Promise<number> {
+    const count = await this.storage.setReleaseDeprecated(opts.name, opts.deprecated, opts.version);
     if (count > 0) {
-      this.storage.recordAudit({
+      await this.storage.recordAudit({
         actor: opts.actor,
         actorRole: opts.actorRole,
         action: opts.deprecated ? 'skill.deprecated' : 'skill.restored',
@@ -399,11 +397,11 @@ export class AgentGearHubService {
 
   // ---- A2A AgentCard Registry ----
 
-  listAgents(opts?: { query?: string }): RegisteredAgentRecord[] {
+  listAgents(opts?: { query?: string }): Promise<RegisteredAgentRecord[]> {
     return this.storage.listAgents(opts);
   }
 
-  getAgent(id: string): RegisteredAgentRecord | null {
+  getAgent(id: string): Promise<RegisteredAgentRecord | null> {
     return this.storage.getAgent(id);
   }
 
@@ -469,7 +467,7 @@ export class AgentGearHubService {
         : skills.map((id) => ({ id, name: id })),
     };
 
-    const saved = this.storage.upsertAgent({
+    const saved = await this.storage.upsertAgent({
       id: slug,
       name,
       version,
@@ -484,7 +482,7 @@ export class AgentGearHubService {
       registeredBy: input.registeredBy,
     });
 
-    this.storage.recordAudit({
+    await this.storage.recordAudit({
       actor: input.registeredBy,
       actorRole: input.actorRole,
       action: 'agent.registered',
@@ -496,10 +494,10 @@ export class AgentGearHubService {
     return saved;
   }
 
-  deleteAgent(id: string, actor: string, actorRole: string): boolean {
-    const ok = this.storage.deleteAgent(id);
+  async deleteAgent(id: string, actor: string, actorRole: string): Promise<boolean> {
+    const ok = await this.storage.deleteAgent(id);
     if (ok) {
-      this.storage.recordAudit({
+      await this.storage.recordAudit({
         actor,
         actorRole,
         action: 'agent.deleted',
@@ -512,7 +510,7 @@ export class AgentGearHubService {
 
   // ---- External Evaluation Attestations (APS §13) ----
 
-  listSkillEvals(name: string): EvalRecord[] {
+  listSkillEvals(name: string): Promise<EvalRecord[]> {
     return this.storage.listEvals('skill', name);
   }
 
@@ -528,7 +526,7 @@ export class AgentGearHubService {
     submittedBy: string;
     actorRole: string;
   }): Promise<EvalRecord> {
-    const release = this.storage.getRelease(input.name, input.version);
+    const release = await this.storage.getRelease(input.name, input.version);
     if (!release) {
       throw new Error(`Published skill "${input.name}" not found`);
     }
@@ -557,7 +555,7 @@ export class AgentGearHubService {
       console.warn(`[agentgear] Eval OCI referrer skipped for ${release.name}:`, err instanceof Error ? err.message : err);
     }
 
-    const record = this.storage.recordEval({
+    const record = await this.storage.recordEval({
       targetType: 'skill',
       targetName: release.name,
       targetVersion: release.version,
@@ -571,7 +569,7 @@ export class AgentGearHubService {
       submittedBy: input.submittedBy,
     });
 
-    this.storage.recordAudit({
+    await this.storage.recordAudit({
       actor: input.submittedBy,
       actorRole: input.actorRole,
       action: 'eval.attached',
@@ -585,9 +583,9 @@ export class AgentGearHubService {
 
   // ---- Resolved Dependency / BOM Graph (Agent -> Plugin -> Skill -> MCP) ----
 
-  buildDependencyGraph(
+  async buildDependencyGraph(
     mcpServersCatalog: readonly { name: string; title: string; category?: string }[] = []
-  ): DependencyGraph {
+  ): Promise<DependencyGraph> {
     const nodes: DependencyGraph['nodes'] = [];
     const edges: DependencyGraph['edges'] = [];
     const seenNodes = new Set<string>();
@@ -609,7 +607,7 @@ export class AgentGearHubService {
       addNode(`mcp:${m.name}`, 'mcp', m.title, m.name.split('/').pop(), m.category || 'Uncategorized');
     }
 
-    const plugins = this.storage.listPlugins();
+    const plugins = await this.storage.listPlugins();
     const skillToPluginTitle = new Map<string, string>();
     for (const p of plugins) {
       for (const sk of p.skills) {
@@ -617,7 +615,7 @@ export class AgentGearHubService {
       }
     }
 
-    const skills = this.storage.listCatalog();
+    const skills = await this.storage.listCatalog();
     for (const s of skills) {
       const group = skillToPluginTitle.get(s.name) || 'Unbundled Skills';
       addNode(`skill:${s.name}`, 'skill', s.title, `v${s.latestVersion}`, group);
@@ -637,7 +635,7 @@ export class AgentGearHubService {
       }
     }
 
-    const agents = this.storage.listAgents();
+    const agents = await this.storage.listAgents();
     for (const a of agents) {
       addNode(`agent:${a.id}`, 'agent', a.name, `v${a.version}`);
       const agentSkillSet = new Set(a.skills);
@@ -665,29 +663,29 @@ export class AgentGearHubService {
     return { nodes, edges };
   }
 
-  listVersions(name: string): PublishedSkillRelease[] {
+  listVersions(name: string): Promise<PublishedSkillRelease[]> {
     return this.storage.listVersions(name);
   }
 
-  getRelease(name: string, version?: string): PublishedSkillRelease | null {
+  getRelease(name: string, version?: string): Promise<PublishedSkillRelease | null> {
     return this.storage.getRelease(name, version);
   }
 
-  listDrafts(owner: string): DraftSkillRecord[] {
+  listDrafts(owner: string): Promise<DraftSkillRecord[]> {
     return this.storage.listDrafts(owner);
   }
 
-  getDraft(owner: string, name: string): DraftSkillRecord | null {
+  getDraft(owner: string, name: string): Promise<DraftSkillRecord | null> {
     return this.storage.getDraft(owner, name);
   }
 
-  upsertDraft(opts: {
+  async upsertDraft(opts: {
     owner: string;
     files: StoredFileEntry[];
     tags?: string[];
     mcpServers?: string[];
     autoLearned?: boolean;
-  }): DraftSkillRecord {
+  }): Promise<DraftSkillRecord> {
     const skillMdEntry = opts.files.find((f) => f.path === 'SKILL.md' || f.path === 'payload/SKILL.md');
     if (!skillMdEntry) {
       throw new Error('Draft MUST include SKILL.md');
@@ -714,7 +712,7 @@ export class AgentGearHubService {
       ...(f.executable ? { executable: true } : {}),
     }));
 
-    const draft = this.storage.upsertDraft({
+    const draft = await this.storage.upsertDraft({
       owner: opts.owner,
       name: parsed.skill.name,
       title: parsed.skill.metadata.title || parsed.skill.name,
@@ -725,7 +723,7 @@ export class AgentGearHubService {
       autoLearned: Boolean(opts.autoLearned),
     });
 
-    this.storage.recordAudit({
+    await this.storage.recordAudit({
       actor: opts.owner,
       actorRole: 'user',
       action: 'draft.saved',
@@ -743,7 +741,7 @@ export class AgentGearHubService {
     return draft;
   }
 
-  deleteDraft(owner: string, name: string): boolean {
+  deleteDraft(owner: string, name: string): Promise<boolean> {
     return this.storage.deleteDraft(owner, name);
   }
 
@@ -844,8 +842,8 @@ export class AgentGearHubService {
       ...(signatureDigest ? { signatureDigest, signedBy, signedAt } : {}),
     };
 
-    this.storage.recordRelease(release);
-    this.storage.recordAudit({
+    await this.storage.recordRelease(release);
+    await this.storage.recordAudit({
       actor: input.publishedBy,
       actorRole: 'operator',
       action: 'skill.published',
@@ -859,7 +857,7 @@ export class AgentGearHubService {
         mirrorDir: this.cfg.marketplaceMirrorDir,
         marketplaceName: this.cfg.marketplaceName,
         marketplaceOwner: this.cfg.marketplaceOwner,
-        catalog: this.storage.listCatalog(),
+        catalog: await this.storage.listCatalog(),
         store: this.store,
       });
     }
@@ -883,11 +881,11 @@ export class AgentGearHubService {
     version?: string;
     publishedBy: string;
   }): Promise<PublishedSkillRelease> {
-    const draft = this.storage.getDraft(opts.owner, opts.name);
+    const draft = await this.storage.getDraft(opts.owner, opts.name);
     if (!draft) {
       throw new Error(`Personal draft "${opts.name}" not found for user "${opts.owner}"`);
     }
-    const existingVersions = this.storage.listVersions(draft.name);
+    const existingVersions = await this.storage.listVersions(draft.name);
     const version = opts.version?.trim() || `0.1.${existingVersions.length}`;
 
     return this.publishSkill({
@@ -908,7 +906,7 @@ export class AgentGearHubService {
     relPath = 'SKILL.md',
     version?: string
   ): Promise<{ release: PublishedSkillRelease; content: Buffer; files: string[] } | null> {
-    const release = this.storage.getRelease(name, version);
+    const release = await this.storage.getRelease(name, version);
     if (!release) return null;
 
     let buf = this.store.readSkillFile(release.name, relPath);
@@ -951,9 +949,9 @@ export class AgentGearHubService {
     const cached = this.archiveCache.get(digest);
     if (cached) return cached;
 
-    const release = this.storage.getReleaseByDigest(digest);
+    const release = await this.storage.getReleaseByDigest(digest);
     if (!release) {
-      const bundle = this.storage.getPluginByDigest(digest);
+      const bundle = await this.storage.getPluginByDigest(digest);
       if (!bundle) return null;
       const pulled = await this.oci.pullPluginArtifact(bundle.ociRef);
       const zipFiles: Array<{ path: string; content: Buffer; executable?: boolean }> = [
@@ -1035,7 +1033,7 @@ export class AgentGearHubService {
     version?: string;
     signer: string;
   }): Promise<{ name: string; version: string; digest: string; signatureDigest: string; signedBy: string; signedAt: string }> {
-    const release = this.storage.getRelease(opts.name, opts.version);
+    const release = await this.storage.getRelease(opts.name, opts.version);
     if (!release) {
       throw new Error(`Published skill "${opts.name}" not found`);
     }
@@ -1051,12 +1049,12 @@ export class AgentGearHubService {
       issuer: this.cfg.publicUrl,
     });
     const { referrerDigest } = await this.oci.pushSignatureReferrer(release.ociRef, referrer);
-    this.storage.updateReleaseSignature(release.name, release.version, {
+    await this.storage.updateReleaseSignature(release.name, release.version, {
       signatureDigest: referrerDigest,
       signedBy: referrer.signer,
       signedAt: referrer.approvedAt,
     });
-    this.storage.recordAudit({
+    await this.storage.recordAudit({
       actor: opts.signer,
       actorRole: 'operator',
       action: 'skill.signed',
@@ -1076,11 +1074,11 @@ export class AgentGearHubService {
 
   /** Live-verify a published skill's OCI 1.1 Referrer signatures against trusted public keys. */
   async verifySkillRelease(name: string, version?: string): Promise<VerifySignaturesReport & { name: string; version: string; ociRef: string }> {
-    const release = this.storage.getRelease(name, version);
+    const release = await this.storage.getRelease(name, version);
     if (!release) {
       throw new Error(`Published skill "${name}" not found`);
     }
-    const report = await this.oci.verifyArtifactSignatures(release.ociRef, this.getAllTrustedPublicKeys());
+    const report = await this.oci.verifyArtifactSignatures(release.ociRef, await this.getAllTrustedPublicKeys());
     return {
       ...report,
       name: release.name,
@@ -1091,11 +1089,11 @@ export class AgentGearHubService {
 
   // ---- APS §10 Multi-Skill Plugin Bundles (`application/vnd.agentpackage.plugin.v1`) ----
 
-  listPlugins(opts?: { query?: string }): PublishedPluginBundle[] {
+  listPlugins(opts?: { query?: string }): Promise<PublishedPluginBundle[]> {
     return this.storage.listPlugins(opts);
   }
 
-  getPlugin(name: string, version?: string): PublishedPluginBundle | null {
+  getPlugin(name: string, version?: string): Promise<PublishedPluginBundle | null> {
     return this.storage.getPlugin(name, version);
   }
 
@@ -1113,7 +1111,7 @@ export class AgentGearHubService {
     }
 
     for (const skillName of [...new Set(input.skills)]) {
-      const release = this.storage.getRelease(skillName);
+      const release = await this.storage.getRelease(skillName);
       if (!release) {
         throw new Error(`Bundled skill "${skillName}" is not published`);
       }
@@ -1129,7 +1127,7 @@ export class AgentGearHubService {
       for (const t of release.tags) collectedTags.add(t);
     }
 
-    const existing = this.storage.getPlugin(input.name);
+    const existing = await this.storage.getPlugin(input.name);
     const version =
       input.version?.trim() ||
       (existing
@@ -1199,8 +1197,8 @@ export class AgentGearHubService {
       ...(signatureDigest ? { signatureDigest, signedBy, signedAt } : {}),
     };
 
-    this.storage.recordPlugin(plugin);
-    this.storage.recordAudit({
+    await this.storage.recordPlugin(plugin);
+    await this.storage.recordAudit({
       actor: input.publishedBy,
       actorRole: 'operator',
       action: 'plugin.published',
@@ -1221,11 +1219,11 @@ export class AgentGearHubService {
   }
 
   async verifyPluginRelease(name: string, version?: string): Promise<VerifySignaturesReport & { name: string; version: string; ociRef: string }> {
-    const plugin = this.storage.getPlugin(name, version);
+    const plugin = await this.storage.getPlugin(name, version);
     if (!plugin) {
       throw new Error(`Published plugin "${name}" not found`);
     }
-    const report = await this.oci.verifyArtifactSignatures(plugin.ociRef, this.getAllTrustedPublicKeys());
+    const report = await this.oci.verifyArtifactSignatures(plugin.ociRef, await this.getAllTrustedPublicKeys());
     return {
       ...report,
       name: plugin.name,

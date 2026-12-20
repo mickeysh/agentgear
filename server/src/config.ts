@@ -8,6 +8,10 @@ export interface AgentGearConfig {
   publicUrl: string;
   dataDir: string;
   sqlitePath: string;
+  /** Optional PostgreSQL connection URL (shares DB with bundled Official MCP Registry when set). */
+  databaseUrl?: string;
+  /** Optional directory containing static MCP server PNG icons served at /icons/*. */
+  iconsDir?: string;
   storeDir: string;
   /** OCI registry host (e.g. "harbor.example.com" or "localhost:5000"). */
   ociRegistry: string;
@@ -65,6 +69,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AgentGearConfi
     publicUrl,
     dataDir,
     sqlitePath,
+    databaseUrl: env.DATABASE_URL || undefined,
+    iconsDir: env.ICONS_DIR || undefined,
     storeDir,
     ociRegistry,
     ociRepoPrefix,

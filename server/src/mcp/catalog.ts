@@ -63,13 +63,13 @@ export async function listMcpCatalog(opts: {
   storage: StorageProvider;
 }): Promise<{ registryUrl: string | null; servers: McpCatalogServer[] }> {
   const overrides = new Map<string, McpServerOverride>();
-  for (const o of opts.storage.listMcpOverrides()) {
+  for (const o of await opts.storage.listMcpOverrides()) {
     overrides.set(o.name, o);
   }
 
   // Map MCP server canonical name -> linked published skills
   const linkedByServer = new Map<string, string[]>();
-  for (const skill of opts.storage.listCatalog()) {
+  for (const skill of await opts.storage.listCatalog()) {
     for (const srv of skill.mcpServers) {
       const list = linkedByServer.get(srv) || [];
       list.push(skill.name);
@@ -112,7 +112,7 @@ export async function listMcpCatalog(opts: {
   }
 
   // Merge hub-registered custom MCP servers
-  for (const c of opts.storage.listCustomMcpServers()) {
+  for (const c of await opts.storage.listCustomMcpServers()) {
     const ov = overrides.get(c.name);
     serversByName.set(c.name, {
       name: c.name,
@@ -137,4 +137,77 @@ export async function listMcpCatalog(opts: {
 
   const servers = [...serversByName.values()].sort((a, b) => a.title.localeCompare(b.title));
   return { registryUrl: opts.registryUrl || null, servers };
+}
+
+export interface OfficialRegistryServerEnvelope {
+  server: {
+    $schema: string;
+    name: string;
+    title: string;
+    description: string;
+    version: string;
+    websiteUrl?: string;
+    icons?: Array<{ src: string; mimeType: string; sizes?: string[]; theme?: string }>;
+    remotes?: Array<{ type: string; url: string }>;
+    _meta?: Record<string, unknown>;
+  };
+  _meta: {
+    'io.modelcontextprotocol.registry/official': {
+      status: 'active';
+      publishedAt: string;
+      updatedAt: string;
+      isLatest: boolean;
+    };
+  };
+}
+
+/** Convert an AgentGear McpCatalogServer (federated + override or custom) to an Official MCP Registry v0.1 envelope. */
+export function toOfficialRegistryEntry(srv: McpCatalogServer): OfficialRegistryServerEnvelope {
+  const now = new Date().toISOString();
+  const mime = srv.iconUrl?.toLowerCase().endsWith('.svg') ? 'image/svg+xml' : 'image/png';
+  const icons = srv.iconUrl
+    ? [
+        { src: srv.iconUrl, mimeType: mime, sizes: ['128x128'], theme: 'dark' },
+        { src: srv.iconUrl, mimeType: mime, sizes: ['128x128'], theme: 'light' },
+      ]
+    : undefined;
+  const remotes = srv.remoteUrl
+    ? [{ type: srv.transport || 'streamable-http', url: srv.remoteUrl }]
+    : undefined;
+
+  const publisherMeta: Record<string, unknown> = {
+    ...(srv.category ? { category: srv.category } : {}),
+    ...(srv.owner ? { owner: srv.owner } : {}),
+    ...(srv.auth ? { auth: srv.auth } : {}),
+    ...(srv.gateway ? { gateway: srv.gateway } : {}),
+    ...(srv.tags.length > 0 ? { tags: srv.tags } : {}),
+    ...(srv.toolCategories.length > 0 ? { toolCategories: srv.toolCategories } : {}),
+    ...(srv.notes ? { notes: srv.notes } : {}),
+    ...(srv.linkedSkills.length > 0 ? { linkedSkills: srv.linkedSkills } : {}),
+    managedBy: 'agentgear',
+  };
+
+  return {
+    server: {
+      $schema: 'https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json',
+      name: srv.name,
+      title: srv.title,
+      description: srv.description,
+      version: srv.version || '1.0.0',
+      ...(srv.websiteUrl ? { websiteUrl: srv.websiteUrl } : {}),
+      ...(icons ? { icons } : {}),
+      ...(remotes ? { remotes } : {}),
+      _meta: {
+        'io.modelcontextprotocol.registry/publisher-provided': publisherMeta,
+      },
+    },
+    _meta: {
+      'io.modelcontextprotocol.registry/official': {
+        status: 'active',
+        publishedAt: now,
+        updatedAt: now,
+        isLatest: true,
+      },
+    },
+  };
 }

@@ -1732,13 +1732,11 @@ export function App() {
             const ociBase = `${info?.ociRegistry || 'registry.example.com'}/${info?.ociRepoPrefix || 'skills'}`;
             const cursorConfig = JSON.stringify({ mcpServers: { agentgear: { url: mcpUrl } } }, null, 2);
             const vscodeConfig = JSON.stringify({ servers: { agentgear: { type: 'http', url: mcpUrl } } }, null, 2);
-            const vscodeGallery = info?.mcpRegistryUrl
-              ? JSON.stringify(
-                  { 'chat.mcp.gallery.enabled': true, 'chat.mcp.gallery.serviceUrl': info.mcpRegistryUrl },
-                  null,
-                  2
-                )
-              : null;
+            const vscodeGallery = JSON.stringify(
+              { 'chat.mcp.gallery.enabled': true, 'chat.mcp.gallery.serviceUrl': origin },
+              null,
+              2
+            );
             const sampleSkill = catalog[0]?.name || 'my-skill';
 
             const renderSnippet = (id: string, label: string, code: string) => (

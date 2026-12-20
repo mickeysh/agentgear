@@ -215,9 +215,12 @@ export interface McpServerOverride {
 }
 
 export interface StorageProvider {
+  /** Initialize schema / connection pool (idempotent). */
+  init(): Promise<void>;
+
   // Drafts (personal / auto-learned mutable skills)
-  listDrafts(owner: string): DraftSkillRecord[];
-  getDraft(owner: string, name: string): DraftSkillRecord | null;
+  listDrafts(owner: string): Promise<DraftSkillRecord[]>;
+  getDraft(owner: string, name: string): Promise<DraftSkillRecord | null>;
   upsertDraft(input: {
     owner: string;
     name: string;
@@ -227,66 +230,66 @@ export interface StorageProvider {
     mcpServers: string[];
     files: StoredFileEntry[];
     autoLearned?: boolean;
-  }): DraftSkillRecord;
-  deleteDraft(owner: string, name: string): boolean;
+  }): Promise<DraftSkillRecord>;
+  deleteDraft(owner: string, name: string): Promise<boolean>;
 
   // Published OCI Releases (immutable shared skills)
-  recordRelease(release: PublishedSkillRelease): PublishedSkillRelease;
-  updateReleaseSignature(name: string, version: string, sig: { signatureDigest: string; signedBy: string; signedAt: string }): void;
-  setReleaseDeprecated(name: string, deprecated: boolean, version?: string): number;
-  listCatalog(opts?: { query?: string; tag?: string; includeDeprecated?: boolean }): CatalogEntry[];
-  listVersions(name: string): PublishedSkillRelease[];
-  getRelease(name: string, version?: string): PublishedSkillRelease | null;
-  getReleaseByDigest(digest: string): PublishedSkillRelease | null;
+  recordRelease(release: PublishedSkillRelease): Promise<PublishedSkillRelease>;
+  updateReleaseSignature(name: string, version: string, sig: { signatureDigest: string; signedBy: string; signedAt: string }): Promise<void>;
+  setReleaseDeprecated(name: string, deprecated: boolean, version?: string): Promise<number>;
+  listCatalog(opts?: { query?: string; tag?: string; includeDeprecated?: boolean }): Promise<CatalogEntry[]>;
+  listVersions(name: string): Promise<PublishedSkillRelease[]>;
+  getRelease(name: string, version?: string): Promise<PublishedSkillRelease | null>;
+  getReleaseByDigest(digest: string): Promise<PublishedSkillRelease | null>;
 
   // A2A AgentCard Registry
-  listAgents(opts?: { query?: string }): RegisteredAgentRecord[];
-  getAgent(id: string): RegisteredAgentRecord | null;
-  upsertAgent(agent: Omit<RegisteredAgentRecord, 'createdAt' | 'updatedAt'>): RegisteredAgentRecord;
-  deleteAgent(id: string): boolean;
+  listAgents(opts?: { query?: string }): Promise<RegisteredAgentRecord[]>;
+  getAgent(id: string): Promise<RegisteredAgentRecord | null>;
+  upsertAgent(agent: Omit<RegisteredAgentRecord, 'createdAt' | 'updatedAt'>): Promise<RegisteredAgentRecord>;
+  deleteAgent(id: string): Promise<boolean>;
 
   // External Evaluation Signals (APS §13)
-  recordEval(ev: Omit<EvalRecord, 'id' | 'createdAt'>): EvalRecord;
-  listEvals(targetType: 'skill' | 'plugin' | 'agent', targetName: string): EvalRecord[];
+  recordEval(ev: Omit<EvalRecord, 'id' | 'createdAt'>): Promise<EvalRecord>;
+  listEvals(targetType: 'skill' | 'plugin' | 'agent', targetName: string): Promise<EvalRecord[]>;
 
   // Published APS plugin.v1 multi-skill bundles
-  recordPlugin(plugin: PublishedPluginBundle): PublishedPluginBundle;
-  listPlugins(opts?: { query?: string }): PublishedPluginBundle[];
-  getPlugin(name: string, version?: string): PublishedPluginBundle | null;
-  getPluginByDigest(digest: string): PublishedPluginBundle | null;
+  recordPlugin(plugin: PublishedPluginBundle): Promise<PublishedPluginBundle>;
+  listPlugins(opts?: { query?: string }): Promise<PublishedPluginBundle[]>;
+  getPlugin(name: string, version?: string): Promise<PublishedPluginBundle | null>;
+  getPluginByDigest(digest: string): Promise<PublishedPluginBundle | null>;
 
   // MCP Registry metadata overrides & Hub-registered custom MCP servers
-  listMcpOverrides(): McpServerOverride[];
-  upsertMcpOverride(override: McpServerOverride): McpServerOverride;
-  deleteMcpOverride(name: string): boolean;
-  listCustomMcpServers(): CustomMcpServerRecord[];
-  upsertCustomMcpServer(server: Omit<CustomMcpServerRecord, 'createdAt' | 'updatedAt'>): CustomMcpServerRecord;
-  deleteCustomMcpServer(name: string): boolean;
+  listMcpOverrides(): Promise<McpServerOverride[]>;
+  upsertMcpOverride(override: McpServerOverride): Promise<McpServerOverride>;
+  deleteMcpOverride(name: string): Promise<boolean>;
+  listCustomMcpServers(): Promise<CustomMcpServerRecord[]>;
+  upsertCustomMcpServer(server: Omit<CustomMcpServerRecord, 'createdAt' | 'updatedAt'>): Promise<CustomMcpServerRecord>;
+  deleteCustomMcpServer(name: string): Promise<boolean>;
 
-  // Runtime Hub Settings (Admin-editable overrides persisted in SQLite)
-  getSetting<T>(key: string): T | null;
-  setSetting(key: string, value: unknown, updatedBy: string): void;
+  // Runtime Hub Settings (Admin-editable overrides persisted in Hub DB)
+  getSetting<T>(key: string): Promise<T | null>;
+  setSetting(key: string, value: unknown, updatedBy: string): Promise<void>;
 
   // UI-managed Service Tokens (stored as SHA-256 hash only)
-  listServiceTokens(): StoredServiceToken[];
-  createServiceToken(input: { id: string; name: string; tokenHash: string; role: CallerRole; createdBy: string }): StoredServiceToken;
-  findServiceTokenByHash(tokenHash: string): StoredServiceToken | null;
-  touchServiceToken(id: string): void;
-  deleteServiceToken(id: string): boolean;
+  listServiceTokens(): Promise<StoredServiceToken[]>;
+  createServiceToken(input: { id: string; name: string; tokenHash: string; role: CallerRole; createdBy: string }): Promise<StoredServiceToken>;
+  findServiceTokenByHash(tokenHash: string): Promise<StoredServiceToken | null>;
+  touchServiceToken(id: string): Promise<void>;
+  deleteServiceToken(id: string): Promise<boolean>;
 
   // Audit Log
-  recordAudit(entry: Omit<AuditLogEntry, 'id' | 'createdAt'>): void;
-  listAuditLogs(opts?: { limit?: number; action?: string; actor?: string }): AuditLogEntry[];
+  recordAudit(entry: Omit<AuditLogEntry, 'id' | 'createdAt'>): Promise<void>;
+  listAuditLogs(opts?: { limit?: number; action?: string; actor?: string }): Promise<AuditLogEntry[]>;
 
   // Usage Analytics
-  recordUsage(input: { eventType: string; skillName?: string; client?: string; actor?: string }): void;
-  getUsageAnalytics(): UsageAnalyticsSummary;
+  recordUsage(input: { eventType: string; skillName?: string; client?: string; actor?: string }): Promise<void>;
+  getUsageAnalytics(): Promise<UsageAnalyticsSummary>;
 
   // Approval / Promotion Workflow
-  createPromotionRequest(input: { owner: string; skillName: string; requestedVersion?: string; note?: string }): PromotionRequestRecord;
-  listPromotionRequests(opts?: { status?: 'pending' | 'approved' | 'rejected'; owner?: string }): PromotionRequestRecord[];
-  getPromotionRequest(id: number): PromotionRequestRecord | null;
-  updatePromotionRequest(id: number, update: { status: 'approved' | 'rejected'; reviewer: string; reviewNote?: string }): PromotionRequestRecord | null;
+  createPromotionRequest(input: { owner: string; skillName: string; requestedVersion?: string; note?: string }): Promise<PromotionRequestRecord>;
+  listPromotionRequests(opts?: { status?: 'pending' | 'approved' | 'rejected'; owner?: string }): Promise<PromotionRequestRecord[]>;
+  getPromotionRequest(id: number): Promise<PromotionRequestRecord | null>;
+  updatePromotionRequest(id: number, update: { status: 'approved' | 'rejected'; reviewer: string; reviewNote?: string }): Promise<PromotionRequestRecord | null>;
 
-  close(): void;
+  close(): Promise<void>;
 }

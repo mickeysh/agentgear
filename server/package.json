@@ -12,6 +12,10 @@
     "test": "tsc && node --test dist/tests/*.test.js"
   },
   "dependencies": {
-    "@agentgear/core": "0.2.0"
+    "@agentgear/core": "0.2.0",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1"
   }
 }

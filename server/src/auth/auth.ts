@@ -107,16 +107,16 @@ export class AuthResolver {
     return false;
   }
 
-  private findDbServiceToken(token: string) {
+  private async findDbServiceToken(token: string) {
     if (!this.storage) return null;
     const hash = createHash('sha256').update(token, 'utf8').digest('hex');
-    const found = this.storage.findServiceTokenByHash(hash);
-    if (found) this.storage.touchServiceToken(found.id);
+    const found = await this.storage.findServiceTokenByHash(hash);
+    if (found) await this.storage.touchServiceToken(found.id);
     return found;
   }
 
-  resolveRole(username: string, groups: readonly string[]): CallerRole {
-    const saved = this.storage?.getSetting<Partial<HubRuntimeSettings>>('runtime') || {};
+  async resolveRole(username: string, groups: readonly string[]): Promise<CallerRole> {
+    const saved = (await this.storage?.getSetting<Partial<HubRuntimeSettings>>('runtime')) || {};
     const userOverrides = saved.userRoleOverrides || {};
     const uLower = username.toLowerCase();
     if (userOverrides[uLower]) return userOverrides[uLower];
@@ -129,8 +129,8 @@ export class AuthResolver {
     return 'viewer';
   }
 
-  private buildIdentity(username: string, groups: string[], authType: CallerIdentity['authType'], explicitRole?: CallerRole): CallerIdentity {
-    const role = explicitRole ?? this.resolveRole(username, groups);
+  private async buildIdentity(username: string, groups: string[], authType: CallerIdentity['authType'], explicitRole?: CallerRole): Promise<CallerIdentity> {
+    const role = explicitRole ?? (await this.resolveRole(username, groups));
     return {
       username,
       groups,
@@ -332,7 +332,7 @@ export class AuthResolver {
       return this.buildIdentity(actAs || 'service', groups, 'service');
     }
     if (bearer) {
-      const dbTok = this.findDbServiceToken(bearer);
+      const dbTok = await this.findDbServiceToken(bearer);
       if (dbTok) {
         const actAs = String(req.headers['x-act-as'] || `svc:${dbTok.name}`).trim().toLowerCase();
         return this.buildIdentity(actAs, [dbTok.role], 'service', dbTok.role);

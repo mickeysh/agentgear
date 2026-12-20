@@ -35,6 +35,10 @@ export class SqliteStorageProvider implements StorageProvider {
     this.migrate();
   }
 
+  async init(): Promise<void> {
+    // Migration already runs synchronously in constructor for SQLite
+  }
+
   private migrate(): void {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS drafts (
@@ -291,18 +295,18 @@ export class SqliteStorageProvider implements StorageProvider {
     };
   }
 
-  listDrafts(owner: string): DraftSkillRecord[] {
+  async listDrafts(owner: string): Promise<DraftSkillRecord[]> {
     const stmt = this.db.prepare('SELECT * FROM drafts WHERE owner = ? ORDER BY updated_at DESC');
     return (stmt.all(owner.toLowerCase()) as Record<string, unknown>[]).map((r) => this.rowToDraft(r));
   }
 
-  getDraft(owner: string, name: string): DraftSkillRecord | null {
+  async getDraft(owner: string, name: string): Promise<DraftSkillRecord | null> {
     const stmt = this.db.prepare('SELECT * FROM drafts WHERE owner = ? AND name = ?');
     const row = stmt.get(owner.toLowerCase(), name.toLowerCase()) as Record<string, unknown> | undefined;
     return row ? this.rowToDraft(row) : null;
   }
 
-  upsertDraft(input: {
+  async upsertDraft(input: {
     owner: string;
     name: string;
     title: string;
@@ -311,11 +315,11 @@ export class SqliteStorageProvider implements StorageProvider {
     mcpServers: string[];
     files: StoredFileEntry[];
     autoLearned?: boolean;
-  }): DraftSkillRecord {
+  }): Promise<DraftSkillRecord> {
     const owner = input.owner.toLowerCase();
     const name = input.name.toLowerCase();
     const now = new Date().toISOString();
-    const existing = this.getDraft(owner, name);
+    const existing = await this.getDraft(owner, name);
     const revision = existing ? existing.revision + 1 : 1;
     const createdAt = existing ? existing.createdAt : now;
 
@@ -347,17 +351,17 @@ export class SqliteStorageProvider implements StorageProvider {
         now
       );
 
-    return this.getDraft(owner, name)!;
+    return (await this.getDraft(owner, name))!;
   }
 
-  deleteDraft(owner: string, name: string): boolean {
+  async deleteDraft(owner: string, name: string): Promise<boolean> {
     const res = this.db
       .prepare('DELETE FROM drafts WHERE owner = ? AND name = ?')
       .run(owner.toLowerCase(), name.toLowerCase());
     return Number(res.changes) > 0;
   }
 
-  recordRelease(release: PublishedSkillRelease): PublishedSkillRelease {
+  async recordRelease(release: PublishedSkillRelease): Promise<PublishedSkillRelease> {
     this.db
       .prepare(
         `INSERT OR REPLACE INTO releases (
@@ -394,11 +398,11 @@ export class SqliteStorageProvider implements StorageProvider {
     return release;
   }
 
-  updateReleaseSignature(
+  async updateReleaseSignature(
     name: string,
     version: string,
     sig: { signatureDigest: string; signedBy: string; signedAt: string }
-  ): void {
+  ): Promise<void> {
     this.db
       .prepare(
         `UPDATE releases SET signature_digest = ?, signed_by = ?, signed_at = ?
@@ -407,7 +411,7 @@ export class SqliteStorageProvider implements StorageProvider {
       .run(sig.signatureDigest, sig.signedBy, sig.signedAt, name.toLowerCase(), version);
   }
 
-  setReleaseDeprecated(name: string, deprecated: boolean, version?: string): number {
+  async setReleaseDeprecated(name: string, deprecated: boolean, version?: string): Promise<number> {
     const val = deprecated ? 1 : 0;
     const res = version
       ? this.db.prepare('UPDATE releases SET deprecated = ? WHERE name = ? AND version = ?').run(val, name.toLowerCase(), version)
@@ -415,7 +419,7 @@ export class SqliteStorageProvider implements StorageProvider {
     return Number(res.changes);
   }
 
-  listCatalog(opts: { query?: string; tag?: string; includeDeprecated?: boolean } = {}): CatalogEntry[] {
+  async listCatalog(opts: { query?: string; tag?: string; includeDeprecated?: boolean } = {}): Promise<CatalogEntry[]> {
     const depFilter = opts.includeDeprecated ? '' : 'WHERE r.deprecated = 0';
     const subDepFilter = opts.includeDeprecated ? '' : 'AND r3.deprecated = 0';
     const countDepFilter = opts.includeDeprecated ? '' : 'AND r2.deprecated = 0';
@@ -469,14 +473,14 @@ export class SqliteStorageProvider implements StorageProvider {
     });
   }
 
-  listVersions(name: string): PublishedSkillRelease[] {
+  async listVersions(name: string): Promise<PublishedSkillRelease[]> {
     const rows = this.db
       .prepare('SELECT * FROM releases WHERE name = ? ORDER BY published_at DESC, rowid DESC')
       .all(name.toLowerCase()) as Record<string, unknown>[];
     return rows.map((r) => this.rowToRelease(r));
   }
 
-  getRelease(name: string, version?: string): PublishedSkillRelease | null {
+  async getRelease(name: string, version?: string): Promise<PublishedSkillRelease | null> {
     const row = version
       ? (this.db
           .prepare('SELECT * FROM releases WHERE name = ? AND version = ?')
@@ -487,14 +491,14 @@ export class SqliteStorageProvider implements StorageProvider {
     return row ? this.rowToRelease(row) : null;
   }
 
-  getReleaseByDigest(digest: string): PublishedSkillRelease | null {
+  async getReleaseByDigest(digest: string): Promise<PublishedSkillRelease | null> {
     const row = this.db
       .prepare('SELECT * FROM releases WHERE digest = ? LIMIT 1')
       .get(digest) as Record<string, unknown> | undefined;
     return row ? this.rowToRelease(row) : null;
   }
 
-  recordPlugin(plugin: PublishedPluginBundle): PublishedPluginBundle {
+  async recordPlugin(plugin: PublishedPluginBundle): Promise<PublishedPluginBundle> {
     this.db
       .prepare(
         `INSERT OR REPLACE INTO plugins (
@@ -525,7 +529,7 @@ export class SqliteStorageProvider implements StorageProvider {
     return plugin;
   }
 
-  listPlugins(opts: { query?: string } = {}): PublishedPluginBundle[] {
+  async listPlugins(opts: { query?: string } = {}): Promise<PublishedPluginBundle[]> {
     const rows = this.db
       .prepare(
         `SELECT p.* FROM plugins p
@@ -548,7 +552,7 @@ export class SqliteStorageProvider implements StorageProvider {
     );
   }
 
-  getPlugin(name: string, version?: string): PublishedPluginBundle | null {
+  async getPlugin(name: string, version?: string): Promise<PublishedPluginBundle | null> {
     const row = version
       ? (this.db
           .prepare('SELECT * FROM plugins WHERE name = ? AND version = ?')
@@ -559,14 +563,14 @@ export class SqliteStorageProvider implements StorageProvider {
     return row ? this.rowToPlugin(row) : null;
   }
 
-  getPluginByDigest(digest: string): PublishedPluginBundle | null {
+  async getPluginByDigest(digest: string): Promise<PublishedPluginBundle | null> {
     const row = this.db
       .prepare('SELECT * FROM plugins WHERE digest = ? LIMIT 1')
       .get(digest) as Record<string, unknown> | undefined;
     return row ? this.rowToPlugin(row) : null;
   }
 
-  listMcpOverrides(): McpServerOverride[] {
+  async listMcpOverrides(): Promise<McpServerOverride[]> {
     const rows = this.db.prepare('SELECT * FROM mcp_overrides ORDER BY name ASC').all() as Record<string, unknown>[];
     return rows.map((r) => ({
       name: String(r.name),
@@ -581,7 +585,7 @@ export class SqliteStorageProvider implements StorageProvider {
     }));
   }
 
-  upsertMcpOverride(o: McpServerOverride): McpServerOverride {
+  async upsertMcpOverride(o: McpServerOverride): Promise<McpServerOverride> {
     this.db
       .prepare(
         `INSERT INTO mcp_overrides (name, title, description, category, owner, tags_json, notes, updated_by, updated_at)
@@ -610,12 +614,12 @@ export class SqliteStorageProvider implements StorageProvider {
     return o;
   }
 
-  deleteMcpOverride(name: string): boolean {
+  async deleteMcpOverride(name: string): Promise<boolean> {
     const res = this.db.prepare('DELETE FROM mcp_overrides WHERE name = ?').run(name);
     return Number(res.changes) > 0;
   }
 
-  listCustomMcpServers(): CustomMcpServerRecord[] {
+  async listCustomMcpServers(): Promise<CustomMcpServerRecord[]> {
     const rows = this.db.prepare('SELECT * FROM custom_mcp_servers ORDER BY title ASC').all() as Record<string, unknown>[];
     return rows.map((r) => ({
       name: String(r.name),
@@ -636,7 +640,7 @@ export class SqliteStorageProvider implements StorageProvider {
     }));
   }
 
-  upsertCustomMcpServer(server: Omit<CustomMcpServerRecord, 'createdAt' | 'updatedAt'>): CustomMcpServerRecord {
+  async upsertCustomMcpServer(server: Omit<CustomMcpServerRecord, 'createdAt' | 'updatedAt'>): Promise<CustomMcpServerRecord> {
     const existing = this.db.prepare('SELECT created_at FROM custom_mcp_servers WHERE name = ?').get(server.name) as
       | { created_at?: string }
       | undefined;
@@ -683,14 +687,14 @@ export class SqliteStorageProvider implements StorageProvider {
     return { ...server, createdAt, updatedAt: now };
   }
 
-  deleteCustomMcpServer(name: string): boolean {
+  async deleteCustomMcpServer(name: string): Promise<boolean> {
     const res = this.db.prepare('DELETE FROM custom_mcp_servers WHERE name = ?').run(name);
     return Number(res.changes) > 0;
   }
 
   // ---- Runtime Hub Settings ----
 
-  getSetting<T>(key: string): T | null {
+  async getSetting<T>(key: string): Promise<T | null> {
     const row = this.db.prepare('SELECT value_json FROM hub_settings WHERE key = ?').get(key) as
       | { value_json?: string }
       | undefined;
@@ -702,7 +706,7 @@ export class SqliteStorageProvider implements StorageProvider {
     }
   }
 
-  setSetting(key: string, value: unknown, updatedBy: string): void {
+  async setSetting(key: string, value: unknown, updatedBy: string): Promise<void> {
     this.db
       .prepare(
         `INSERT INTO hub_settings (key, value_json, updated_by, updated_at)
@@ -729,18 +733,18 @@ export class SqliteStorageProvider implements StorageProvider {
     };
   }
 
-  listServiceTokens(): StoredServiceToken[] {
+  async listServiceTokens(): Promise<StoredServiceToken[]> {
     const rows = this.db.prepare('SELECT * FROM service_tokens ORDER BY created_at DESC').all() as Record<string, unknown>[];
     return rows.map((r) => this.rowToServiceToken(r));
   }
 
-  createServiceToken(input: {
+  async createServiceToken(input: {
     id: string;
     name: string;
     tokenHash: string;
     role: CallerRole;
     createdBy: string;
-  }): StoredServiceToken {
+  }): Promise<StoredServiceToken> {
     const now = new Date().toISOString();
     this.db
       .prepare(
@@ -757,25 +761,25 @@ export class SqliteStorageProvider implements StorageProvider {
     };
   }
 
-  findServiceTokenByHash(tokenHash: string): StoredServiceToken | null {
+  async findServiceTokenByHash(tokenHash: string): Promise<StoredServiceToken | null> {
     const row = this.db.prepare('SELECT * FROM service_tokens WHERE token_hash = ?').get(tokenHash) as
       | Record<string, unknown>
       | undefined;
     return row ? this.rowToServiceToken(row) : null;
   }
 
-  touchServiceToken(id: string): void {
+  async touchServiceToken(id: string): Promise<void> {
     this.db.prepare('UPDATE service_tokens SET last_used_at = ? WHERE id = ?').run(new Date().toISOString(), id);
   }
 
-  deleteServiceToken(id: string): boolean {
+  async deleteServiceToken(id: string): Promise<boolean> {
     const res = this.db.prepare('DELETE FROM service_tokens WHERE id = ?').run(id);
     return Number(res.changes) > 0;
   }
 
   // ---- Audit Logs ----
 
-  recordAudit(entry: Omit<AuditLogEntry, 'id' | 'createdAt'>): void {
+  async recordAudit(entry: Omit<AuditLogEntry, 'id' | 'createdAt'>): Promise<void> {
     this.db
       .prepare(
         `INSERT INTO audit_logs (actor, actor_role, action, target_type, target_id, details_json, created_at)
@@ -792,7 +796,7 @@ export class SqliteStorageProvider implements StorageProvider {
       );
   }
 
-  listAuditLogs(opts: { limit?: number; action?: string; actor?: string } = {}): AuditLogEntry[] {
+  async listAuditLogs(opts: { limit?: number; action?: string; actor?: string } = {}): Promise<AuditLogEntry[]> {
     const limit = Math.min(200, Math.max(1, opts.limit ?? 100));
     const where: string[] = [];
     const params: (string | number)[] = [];
@@ -821,7 +825,7 @@ export class SqliteStorageProvider implements StorageProvider {
 
   // ---- Usage Analytics ----
 
-  recordUsage(input: { eventType: string; skillName?: string; client?: string; actor?: string }): void {
+  async recordUsage(input: { eventType: string; skillName?: string; client?: string; actor?: string }): Promise<void> {
     this.db
       .prepare(
         `INSERT INTO usage_events (event_type, skill_name, client, actor, created_at)
@@ -836,7 +840,7 @@ export class SqliteStorageProvider implements StorageProvider {
       );
   }
 
-  getUsageAnalytics(): UsageAnalyticsSummary {
+  async getUsageAnalytics(): Promise<UsageAnalyticsSummary> {
     const totalRow = this.db.prepare('SELECT COUNT(*) AS c FROM usage_events').get() as { c?: number };
     const sevenDaysAgo = new Date(Date.now() - 7 * 86400_000).toISOString();
     const recentRow = this.db.prepare('SELECT COUNT(*) AS c FROM usage_events WHERE created_at >= ?').get(sevenDaysAgo) as {
@@ -903,12 +907,12 @@ export class SqliteStorageProvider implements StorageProvider {
     };
   }
 
-  createPromotionRequest(input: {
+  async createPromotionRequest(input: {
     owner: string;
     skillName: string;
     requestedVersion?: string;
     note?: string;
-  }): PromotionRequestRecord {
+  }): Promise<PromotionRequestRecord> {
     const now = new Date().toISOString();
     const res = this.db
       .prepare(
@@ -922,10 +926,10 @@ export class SqliteStorageProvider implements StorageProvider {
         input.note ?? null,
         now
       );
-    return this.getPromotionRequest(Number(res.lastInsertRowid))!;
+    return (await this.getPromotionRequest(Number(res.lastInsertRowid)))!;
   }
 
-  listPromotionRequests(opts: { status?: 'pending' | 'approved' | 'rejected'; owner?: string } = {}): PromotionRequestRecord[] {
+  async listPromotionRequests(opts: { status?: 'pending' | 'approved' | 'rejected'; owner?: string } = {}): Promise<PromotionRequestRecord[]> {
     const where: string[] = [];
     const params: string[] = [];
     if (opts.status) {
@@ -941,17 +945,17 @@ export class SqliteStorageProvider implements StorageProvider {
     return rows.map((r) => this.rowToPromotion(r));
   }
 
-  getPromotionRequest(id: number): PromotionRequestRecord | null {
+  async getPromotionRequest(id: number): Promise<PromotionRequestRecord | null> {
     const row = this.db.prepare('SELECT * FROM promotion_requests WHERE id = ?').get(id) as
       | Record<string, unknown>
       | undefined;
     return row ? this.rowToPromotion(row) : null;
   }
 
-  updatePromotionRequest(
+  async updatePromotionRequest(
     id: number,
     update: { status: 'approved' | 'rejected'; reviewer: string; reviewNote?: string }
-  ): PromotionRequestRecord | null {
+  ): Promise<PromotionRequestRecord | null> {
     const now = new Date().toISOString();
     const res = this.db
       .prepare(
@@ -984,7 +988,7 @@ export class SqliteStorageProvider implements StorageProvider {
     };
   }
 
-  listAgents(opts: { query?: string } = {}): RegisteredAgentRecord[] {
+  async listAgents(opts: { query?: string } = {}): Promise<RegisteredAgentRecord[]> {
     const rows = this.db.prepare('SELECT * FROM agents ORDER BY updated_at DESC').all() as Record<string, unknown>[];
     const items = rows.map((r) => this.rowToAgent(r));
     const q = opts.query?.trim().toLowerCase();
@@ -996,16 +1000,16 @@ export class SqliteStorageProvider implements StorageProvider {
     );
   }
 
-  getAgent(id: string): RegisteredAgentRecord | null {
+  async getAgent(id: string): Promise<RegisteredAgentRecord | null> {
     const row = this.db.prepare('SELECT * FROM agents WHERE id = ?').get(id.toLowerCase()) as
       | Record<string, unknown>
       | undefined;
     return row ? this.rowToAgent(row) : null;
   }
 
-  upsertAgent(agent: Omit<RegisteredAgentRecord, 'createdAt' | 'updatedAt'>): RegisteredAgentRecord {
+  async upsertAgent(agent: Omit<RegisteredAgentRecord, 'createdAt' | 'updatedAt'>): Promise<RegisteredAgentRecord> {
     const id = agent.id.toLowerCase();
-    const existing = this.getAgent(id);
+    const existing = await this.getAgent(id);
     const now = new Date().toISOString();
     const createdAt = existing ? existing.createdAt : now;
     this.db
@@ -1045,17 +1049,17 @@ export class SqliteStorageProvider implements StorageProvider {
         createdAt,
         now
       );
-    return this.getAgent(id)!;
+    return (await this.getAgent(id))!;
   }
 
-  deleteAgent(id: string): boolean {
+  async deleteAgent(id: string): Promise<boolean> {
     const res = this.db.prepare('DELETE FROM agents WHERE id = ?').run(id.toLowerCase());
     return Number(res.changes) > 0;
   }
 
   // ---- External Evaluation Signals (APS §13) ----
 
-  recordEval(ev: Omit<EvalRecord, 'id' | 'createdAt'>): EvalRecord {
+  async recordEval(ev: Omit<EvalRecord, 'id' | 'createdAt'>): Promise<EvalRecord> {
     const now = new Date().toISOString();
     const res = this.db
       .prepare(
@@ -1086,7 +1090,7 @@ export class SqliteStorageProvider implements StorageProvider {
     };
   }
 
-  listEvals(targetType: 'skill' | 'plugin' | 'agent', targetName: string): EvalRecord[] {
+  async listEvals(targetType: 'skill' | 'plugin' | 'agent', targetName: string): Promise<EvalRecord[]> {
     const rows = this.db
       .prepare('SELECT * FROM eval_records WHERE target_type = ? AND target_name = ? ORDER BY id DESC LIMIT 50')
       .all(targetType, targetName.toLowerCase()) as Record<string, unknown>[];
@@ -1107,7 +1111,7 @@ export class SqliteStorageProvider implements StorageProvider {
     }));
   }
 
-  close(): void {
+  async close(): Promise<void> {
     this.db.close();
   }
 }

@@ -9,11 +9,14 @@ import {
   OciRegistryClient,
   sha256Digest,
 } from '@agentgear/core';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { loadConfig } from '../src/config.js';
+import { AuthResolver } from '../src/auth/auth.js';
 import { SqliteStorageProvider } from '../src/storage/sqlite.js';
 import { AgentGearHubService } from '../src/hub/service.js';
 import { handleMcpJsonRpc } from '../src/mcp/handler.js';
 import { buildClaudeHttpMarketplace } from '../src/marketplace/exporter.js';
+import { createRequestHandler } from '../src/api/app.js';
 
 function createMockOciFetch(): typeof fetch {
   const blobs = new Map<string, Buffer>();
@@ -128,6 +131,7 @@ test('MCP server + Hub service end-to-end: save_skill -> promote_skill -> search
     });
 
     const storage = new SqliteStorageProvider(':memory:');
+    await storage.init();
     const oci = new OciRegistryClient({
       insecureHttp: true,
       allowedRegistries: ['harbor.test.local'],
@@ -221,7 +225,7 @@ test('MCP server + Hub service end-to-end: save_skill -> promote_skill -> search
       publicUrl: cfg.publicUrl,
       marketplaceName: cfg.marketplaceName,
       marketplaceOwner: cfg.marketplaceOwner,
-      catalog: hub.listCatalog(),
+      catalog: await hub.listCatalog(),
       getArchiveSha256: (d) => hub.getCachedArchiveByDigest(d)?.sha256 ?? null,
     });
     assert.equal(claudeHttp.plugins.length, 1);
@@ -269,7 +273,53 @@ test('MCP server + Hub service end-to-end: save_skill -> promote_skill -> search
     )) as { result: { content: Array<{ text: string }> } };
     assert.equal(JSON.parse(listPluginsResp.result.content[0].text).plugins.length, 1);
 
-    storage.close();
+    // 9. Verify Official MCP Registry Marketplace API (/v0.1/servers & %2F-encoded versions/latest)
+    await storage.upsertCustomMcpServer({
+      name: 'com.example/k8s-mcp',
+      title: 'Kubernetes MCP',
+      description: 'Cluster operations via MCP',
+      version: '1.2.3',
+      remoteUrl: 'https://k8s-mcp.example.com/mcp',
+      transport: 'streamable-http',
+      category: 'Infrastructure',
+      tags: ['k8s'],
+      createdBy: 'alice',
+    });
+    const auth = new AuthResolver(cfg, storage);
+    const handler = createRequestHandler({ hub, auth });
+    const callHandler = async (urlPath: string): Promise<{ status: number; json: unknown }> => {
+      let status = 200;
+      const chunks: Buffer[] = [];
+      const req = { method: 'GET', url: urlPath, headers: {} } as IncomingMessage;
+      const res = {
+        writeHead(code: number) {
+          status = code;
+          return this;
+        },
+        setHeader() {
+          return this;
+        },
+        end(body?: string | Buffer) {
+          if (body) chunks.push(Buffer.isBuffer(body) ? body : Buffer.from(body));
+        },
+      } as unknown as ServerResponse;
+      await handler(req, res);
+      return { status, json: JSON.parse(Buffer.concat(chunks).toString('utf8')) };
+    };
+
+    const listRes = await callHandler('/v0.1/servers');
+    assert.equal(listRes.status, 200);
+    const listJson = listRes.json as { servers: Array<{ server: { name: string; version: string } }>; metadata: { count: number } };
+    assert.equal(listJson.metadata.count, 1);
+    assert.equal(listJson.servers[0].server.name, 'com.example/k8s-mcp');
+
+    const verRes = await callHandler('/v0.1/servers/com.example%2Fk8s-mcp/versions/latest');
+    assert.equal(verRes.status, 200);
+    const verJson = verRes.json as { server: { name: string; version: string }; _meta: Record<string, { isLatest: boolean }> };
+    assert.equal(verJson.server.version, '1.2.3');
+    assert.equal(verJson._meta['io.modelcontextprotocol.registry/official'].isLatest, true);
+
+    await storage.close();
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }

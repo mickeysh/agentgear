@@ -1,8 +1,8 @@
 replicaCount: 1
 
 image:
-  repository: ghcr.io/agentgear/agentgear
-  tag: "0.1.0"
+  repository: ghcr.io/mickeysh/agentgear
+  tag: "0.2.0"
   pullPolicy: IfNotPresent
 
 service:
@@ -20,9 +20,54 @@ config:
   publisherGroups: "admin"
   marketplaceName: "agentgear"
   marketplaceOwner: "Platform Engineering"
+  # Optional ConfigMap name containing static PNG/SVG icons mounted at /icons (served at /icons/*)
+  iconsConfigMap: ""
 
-# Name of an existing K8s Secret containing OCI_USERNAME, OCI_PASSWORD, SERVICE_TOKENS
+# Name of an existing K8s Secret containing OCI_USERNAME, OCI_PASSWORD, SERVICE_TOKENS,
+# and optionally DATABASE_URL, POSTGRES_PASSWORD, MCP_REGISTRY_JWT_PRIVATE_KEY
 existingSecret: ""
+
+# Optional shared PostgreSQL database.
+# Automatically enabled when mcpRegistry.mode == "bundled" (unless existingDatabaseUrl is provided).
+postgres:
+  enabled: false
+  image: postgres:16-alpine
+  database: agentgear
+  username: agentgear
+  # For production, prefer setting POSTGRES_PASSWORD and DATABASE_URL via existingSecret
+  password: ""
+  existingDatabaseUrl: ""
+  storageSize: 5Gi
+  storageClassName: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+# Official MCP Registry integration:
+#   "none"     - no upstream registry; manage custom MCP servers directly in AgentGear
+#   "external" - federate an existing Official MCP Registry at mcpRegistry.externalUrl
+#   "bundled"  - deploy Official MCP Registry in this release sharing the same PostgreSQL DB
+mcpRegistry:
+  mode: "none"
+  externalUrl: ""
+  bundled:
+    image: ghcr.io/modelcontextprotocol/registry:latest
+    port: 8080
+    # Optional ConfigMap containing seed.json mounted at /data/seed.json
+    seedConfigMap: ""
+    # Hex-encoded 32-byte Ed25519 private key (or provide MCP_REGISTRY_JWT_PRIVATE_KEY in existingSecret)
+    jwtPrivateKey: ""
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
 
 persistence:
   enabled: true

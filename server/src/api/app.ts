@@ -19,7 +19,7 @@ import { extname, join, resolve } from 'node:path';
 import type { AuthResolver } from '../auth/auth.js';
 import type { AgentGearHubService, HubEvent } from '../hub/service.js';
 import { buildClaudeHttpMarketplace } from '../marketplace/exporter.js';
-import { listMcpCatalog } from '../mcp/catalog.js';
+import { listMcpCatalog, toOfficialRegistryEntry } from '../mcp/catalog.js';
 import { handleMcpJsonRpc } from '../mcp/handler.js';
 import type { StoredFileEntry } from '../storage/types.js';
 
@@ -88,15 +88,81 @@ export function createRequestHandler(deps: {
         return;
       }
 
+      // Static MCP server icons (when ICONS_DIR is mounted)
+      if (method === 'GET' && path.startsWith('/icons/') && hub.cfg.iconsDir) {
+        const rel = decodeURIComponent(path.slice('/icons/'.length)).replace(/^\/+/, '');
+        const candidate = resolve(hub.cfg.iconsDir, rel);
+        if (candidate.startsWith(resolve(hub.cfg.iconsDir)) && existsSync(candidate) && !candidate.endsWith('/')) {
+          const data = readFileSync(candidate);
+          const mime = MIME_TYPES[extname(candidate).toLowerCase()] || 'application/octet-stream';
+          res.writeHead(200, {
+            'Content-Type': mime,
+            'Content-Length': String(data.length),
+            'Cache-Control': 'public, max-age=3600',
+          });
+          res.end(data);
+          return;
+        }
+        sendJson(res, 404, { error: 'Icon not found' });
+        return;
+      }
+
+      // Official MCP Registry Marketplace API (/v0/* and /v0.1/*)
+      // Serves merged view: federated registry + live UI overrides + hub-registered custom MCPs
+      if (method === 'GET' && (path === '/v0/health' || path === '/v0.1/health')) {
+        sendJson(res, 200, { status: 'ok', service: 'agentgear' });
+        return;
+      }
+
+      if (method === 'GET' && (path === '/v0/servers' || path === '/v0.1/servers')) {
+        const { servers } = await listMcpCatalog({ registryUrl: hub.cfg.mcpRegistryUrl, storage: hub.storage });
+        const search = (url.searchParams.get('search') || '').trim().toLowerCase();
+        const limit = Math.min(200, Math.max(1, Number.parseInt(url.searchParams.get('limit') || '100', 10) || 100));
+        const filtered = search
+          ? servers.filter((s) =>
+              `${s.name} ${s.title} ${s.description} ${s.category || ''} ${s.tags.join(' ')}`.toLowerCase().includes(search)
+            )
+          : servers;
+        const page = filtered.slice(0, limit).map(toOfficialRegistryEntry);
+        sendJson(res, 200, {
+          servers: page,
+          metadata: { count: page.length },
+        });
+        return;
+      }
+
+      const regVerMatch = path.match(/^\/v0(?:\.1)?\/servers\/([^/]+)\/versions(?:\/([^/]+))?$/);
+      if (method === 'GET' && regVerMatch) {
+        const serverName = decodeURIComponent(regVerMatch[1]);
+        const reqVersion = regVerMatch[2] ? decodeURIComponent(regVerMatch[2]) : null;
+        const { servers } = await listMcpCatalog({ registryUrl: hub.cfg.mcpRegistryUrl, storage: hub.storage });
+        const found = servers.find((s) => s.name === serverName);
+        if (!found) {
+          sendJson(res, 404, { error: `MCP server "${serverName}" not found` });
+          return;
+        }
+        const entry = toOfficialRegistryEntry(found);
+        if (!reqVersion) {
+          sendJson(res, 200, { servers: [entry], metadata: { count: 1 } });
+          return;
+        }
+        if (reqVersion !== 'latest' && reqVersion !== found.version) {
+          sendJson(res, 404, { error: `Version "${reqVersion}" not found for "${serverName}"` });
+          return;
+        }
+        sendJson(res, 200, entry);
+        return;
+      }
+
       // Live HTTP Claude Code Marketplace (unauthenticated or bearer-optional)
       if (method === 'GET' && path === '/marketplace/claude/.claude-plugin/marketplace.json') {
-        const catalog = hub.listCatalog();
+        const catalog = await hub.listCatalog();
         const shaMap = new Map<string, string>();
         for (const item of catalog) {
           const arch = await hub.getOrBuildArchiveByDigest(item.digest).catch(() => null);
           if (arch) shaMap.set(item.digest, arch.sha256);
         }
-        const pluginBundles = hub.listPlugins();
+        const pluginBundles = await hub.listPlugins();
         for (const b of pluginBundles) {
           const entry = await hub.getOrBuildArchiveByDigest(b.digest).catch(() => null);
           if (entry) shaMap.set(b.digest, entry.sha256);
@@ -121,7 +187,8 @@ export function createRequestHandler(deps: {
           sendJson(res, 404, { error: 'Archive not found' });
           return;
         }
-        const releaseForArchive = hub.storage.getReleaseByDigest(digest) || hub.storage.getPluginByDigest(digest);
+        const releaseForArchive =
+          (await hub.storage.getReleaseByDigest(digest)) || (await hub.storage.getPluginByDigest(digest));
         if (releaseForArchive) {
           hub.recordUsage({
             eventType: 'archive_download',
@@ -153,7 +220,7 @@ export function createRequestHandler(deps: {
       }
 
       // Public read-only catalog & info endpoints (when runtime publicCatalog=true, default)
-      const runtimeSettings = hub.getRuntimeSettings();
+      const runtimeSettings = await hub.getRuntimeSettings();
       if (method === 'GET' && path === '/api/v1/info') {
         sendJson(res, 200, {
           service: 'agentgear',
@@ -187,37 +254,37 @@ export function createRequestHandler(deps: {
         if (path === '/api/v1/catalog') {
           const query = url.searchParams.get('q') || undefined;
           const tag = url.searchParams.get('tag') || undefined;
-          sendJson(res, 200, { skills: hub.listCatalog({ query, tag }) });
+          sendJson(res, 200, { skills: await hub.listCatalog({ query, tag }) });
           return;
         }
         if (path === '/api/v1/analytics') {
-          sendJson(res, 200, hub.getUsageAnalytics());
+          sendJson(res, 200, await hub.getUsageAnalytics());
           return;
         }
         if (path === '/api/v1/plugins') {
           const query = url.searchParams.get('q') || undefined;
-          sendJson(res, 200, { plugins: hub.listPlugins({ query }) });
+          sendJson(res, 200, { plugins: await hub.listPlugins({ query }) });
           return;
         }
         if (path === '/api/v1/agents') {
           const query = url.searchParams.get('q') || undefined;
-          sendJson(res, 200, { agents: hub.listAgents({ query }) });
+          sendJson(res, 200, { agents: await hub.listAgents({ query }) });
           return;
         }
         const cardMatch = path.match(/^\/api\/v1\/agents\/([a-z0-9-]+)\/agent-card\.json$/);
         if (cardMatch) {
-          const ag = hub.getAgent(cardMatch[1]);
+          const ag = await hub.getAgent(cardMatch[1]);
           sendJson(res, ag ? 200 : 404, ag ? ag.agentCard : { error: 'Agent not found' });
           return;
         }
         const evalsMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/evals$/);
         if (evalsMatch) {
-          sendJson(res, 200, { evals: hub.listSkillEvals(evalsMatch[1]) });
+          sendJson(res, 200, { evals: await hub.listSkillEvals(evalsMatch[1]) });
           return;
         }
         if (path === '/api/v1/graph') {
           const mcpRes = await listMcpCatalog({ registryUrl: hub.cfg.mcpRegistryUrl, storage: hub.storage }).catch(() => ({ servers: [] }));
-          sendJson(res, 200, hub.buildDependencyGraph(mcpRes.servers));
+          sendJson(res, 200, await hub.buildDependencyGraph(mcpRes.servers));
           return;
         }
         const verifySkillMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/verify$/);
@@ -236,7 +303,7 @@ export function createRequestHandler(deps: {
         }
         const versionsMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/versions$/);
         if (versionsMatch) {
-          sendJson(res, 200, { name: versionsMatch[1], versions: hub.listVersions(versionsMatch[1]) });
+          sendJson(res, 200, { name: versionsMatch[1], versions: await hub.listVersions(versionsMatch[1]) });
           return;
         }
         const fileMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/files\/(.+)$/);
@@ -305,7 +372,7 @@ export function createRequestHandler(deps: {
             sendJson(res, 400, { error: 'name and remoteUrl are required' });
             return;
           }
-          const saved = hub.storage.upsertCustomMcpServer({
+          const saved = await hub.storage.upsertCustomMcpServer({
             name,
             title,
             description: typeof body.description === 'string' ? body.description.trim() : '',
@@ -320,7 +387,7 @@ export function createRequestHandler(deps: {
             tags: Array.isArray(body.tags) ? body.tags.map(String).filter(Boolean) : [],
             createdBy: caller.username,
           });
-          hub.storage.recordAudit({
+          await hub.storage.recordAudit({
             actor: caller.username,
             actorRole: caller.role,
             action: 'mcp.server_added',
@@ -341,7 +408,7 @@ export function createRequestHandler(deps: {
               return;
             }
             const body = await readJsonBody(req);
-            const saved = hub.storage.upsertMcpOverride({
+            const saved = await hub.storage.upsertMcpOverride({
               name: serverName,
               ...(typeof body.title === 'string' && body.title.trim() ? { title: body.title.trim() } : {}),
               ...(typeof body.description === 'string' ? { description: body.description.trim() } : {}),
@@ -352,7 +419,7 @@ export function createRequestHandler(deps: {
               updatedBy: caller.username,
               updatedAt: new Date().toISOString(),
             });
-            hub.storage.recordAudit({
+            await hub.storage.recordAudit({
               actor: caller.username,
               actorRole: caller.role,
               action: 'mcp.override_saved',
@@ -368,9 +435,9 @@ export function createRequestHandler(deps: {
                 sendJson(res, 403, { error: 'Deleting custom MCP servers requires admin role' });
                 return;
               }
-              const deleted = hub.storage.deleteCustomMcpServer(serverName);
+              const deleted = await hub.storage.deleteCustomMcpServer(serverName);
               if (deleted) {
-                hub.storage.recordAudit({
+                await hub.storage.recordAudit({
                   actor: caller.username,
                   actorRole: caller.role,
                   action: 'mcp.server_deleted',
@@ -385,9 +452,9 @@ export function createRequestHandler(deps: {
               sendJson(res, 403, { error: 'Resetting MCP catalog metadata requires operator or admin role' });
               return;
             }
-            const deleted = hub.storage.deleteMcpOverride(serverName);
+            const deleted = await hub.storage.deleteMcpOverride(serverName);
             if (deleted) {
-              hub.storage.recordAudit({
+              await hub.storage.recordAudit({
                 actor: caller.username,
                 actorRole: caller.role,
                 action: 'mcp.override_reset',
@@ -403,13 +470,13 @@ export function createRequestHandler(deps: {
         if (method === 'GET' && path === '/api/v1/catalog') {
           const query = url.searchParams.get('q') || undefined;
           const tag = url.searchParams.get('tag') || undefined;
-          sendJson(res, 200, { skills: hub.listCatalog({ query, tag }) });
+          sendJson(res, 200, { skills: await hub.listCatalog({ query, tag }) });
           return;
         }
 
         if (method === 'GET' && path === '/api/v1/plugins') {
           const query = url.searchParams.get('q') || undefined;
-          sendJson(res, 200, { plugins: hub.listPlugins({ query }) });
+          sendJson(res, 200, { plugins: await hub.listPlugins({ query }) });
           return;
         }
 
@@ -475,7 +542,7 @@ export function createRequestHandler(deps: {
 
         const versionsMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/versions$/);
         if (method === 'GET' && versionsMatch) {
-          sendJson(res, 200, { name: versionsMatch[1], versions: hub.listVersions(versionsMatch[1]) });
+          sendJson(res, 200, { name: versionsMatch[1], versions: await hub.listVersions(versionsMatch[1]) });
           return;
         }
 
@@ -525,14 +592,14 @@ export function createRequestHandler(deps: {
         }
 
         if (method === 'GET' && path === '/api/v1/drafts') {
-          sendJson(res, 200, { drafts: hub.listDrafts(caller.username) });
+          sendJson(res, 200, { drafts: await hub.listDrafts(caller.username) });
           return;
         }
 
         if ((method === 'POST' || method === 'PUT') && path === '/api/v1/drafts') {
           const body = await readJsonBody(req);
           const files = Array.isArray(body.files) ? (body.files as StoredFileEntry[]) : [];
-          const draft = hub.upsertDraft({
+          const draft = await hub.upsertDraft({
             owner: caller.username,
             files,
             tags: Array.isArray(body.tags) ? body.tags.map(String) : undefined,
@@ -564,19 +631,19 @@ export function createRequestHandler(deps: {
         const draftItemMatch = path.match(/^\/api\/v1\/drafts\/([a-z0-9-]+)$/);
         if (draftItemMatch) {
           if (method === 'GET') {
-            const draft = hub.getDraft(caller.username, draftItemMatch[1]);
+            const draft = await hub.getDraft(caller.username, draftItemMatch[1]);
             sendJson(res, draft ? 200 : 404, draft ? { draft } : { error: 'Draft not found' });
             return;
           }
           if (method === 'DELETE') {
-            const deleted = hub.deleteDraft(caller.username, draftItemMatch[1]);
+            const deleted = await hub.deleteDraft(caller.username, draftItemMatch[1]);
             sendJson(res, deleted ? 200 : 404, deleted ? { deleted: true } : { error: 'Draft not found' });
             return;
           }
         }
 
         if (method === 'GET' && path === '/api/v1/analytics') {
-          sendJson(res, 200, hub.getUsageAnalytics());
+          sendJson(res, 200, await hub.getUsageAnalytics());
           return;
         }
 
@@ -584,7 +651,7 @@ export function createRequestHandler(deps: {
           const limit = Number.parseInt(url.searchParams.get('limit') || '100', 10) || 100;
           const action = url.searchParams.get('action') || undefined;
           const actor = caller.canPublish ? url.searchParams.get('actor') || undefined : caller.username;
-          sendJson(res, 200, { logs: hub.listAuditLogs({ limit, action, actor }) });
+          sendJson(res, 200, { logs: await hub.listAuditLogs({ limit, action, actor }) });
           return;
         }
 
@@ -595,9 +662,9 @@ export function createRequestHandler(deps: {
             return;
           }
           sendJson(res, 200, {
-            settings: hub.getRuntimeSettings(),
+            settings: await hub.getRuntimeSettings(),
             signingKey: hub.getSigningKeyInfo(),
-            serviceTokens: caller.isAdmin ? hub.listServiceTokens() : [],
+            serviceTokens: caller.isAdmin ? await hub.listServiceTokens() : [],
             envInfo: {
               ociRegistry: hub.cfg.ociRegistry,
               ociRepoPrefix: hub.cfg.ociRepoPrefix,
@@ -615,7 +682,7 @@ export function createRequestHandler(deps: {
             return;
           }
           const body = await readJsonBody(req);
-          const updated = hub.updateRuntimeSettings(body as Record<string, unknown>, caller.username);
+          const updated = await hub.updateRuntimeSettings(body as Record<string, unknown>, caller.username);
           sendJson(res, 200, { settings: updated });
           return;
         }
@@ -626,7 +693,7 @@ export function createRequestHandler(deps: {
             return;
           }
           const result = await hub.signAllUnsignedSkills(caller.username);
-          hub.storage.recordAudit({
+          await hub.storage.recordAudit({
             actor: caller.username,
             actorRole: caller.role,
             action: 'skill.batch_signed',
@@ -650,7 +717,7 @@ export function createRequestHandler(deps: {
             sendJson(res, 400, { error: 'Token name is required' });
             return;
           }
-          const created = hub.createServiceToken({ name, role, createdBy: caller.username });
+          const created = await hub.createServiceToken({ name, role, createdBy: caller.username });
           sendJson(res, 201, created);
           return;
         }
@@ -661,7 +728,7 @@ export function createRequestHandler(deps: {
             sendJson(res, 403, { error: 'Revoking service tokens requires admin role' });
             return;
           }
-          const deleted = hub.revokeServiceToken(tokenDelMatch[1], caller.username);
+          const deleted = await hub.revokeServiceToken(tokenDelMatch[1], caller.username);
           sendJson(res, deleted ? 200 : 404, deleted ? { deleted: true } : { error: 'Token not found' });
           return;
         }
@@ -669,19 +736,21 @@ export function createRequestHandler(deps: {
         // Promotion / Approval Workflow
         if (method === 'GET' && path === '/api/v1/promotions') {
           const statusFilter = url.searchParams.get('status') as 'pending' | 'approved' | 'rejected' | null;
-          const items = hub.listPromotionRequests({
+          const items = await hub.listPromotionRequests({
             ...(statusFilter ? { status: statusFilter } : {}),
             ...(!caller.canPublish ? { owner: caller.username } : {}),
           });
-          const enriched = items.map((item) => {
-            const draft = item.status === 'pending' ? hub.getDraft(item.owner, item.skillName) : null;
-            return {
-              ...item,
-              draftSkillMd: draft?.files.find((f) => f.path === 'SKILL.md')?.content ?? null,
-              draftTitle: draft?.title ?? item.skillName,
-              draftDescription: draft?.description ?? '',
-            };
-          });
+          const enriched = await Promise.all(
+            items.map(async (item) => {
+              const draft = item.status === 'pending' ? await hub.getDraft(item.owner, item.skillName) : null;
+              return {
+                ...item,
+                draftSkillMd: draft?.files.find((f) => f.path === 'SKILL.md')?.content ?? null,
+                draftTitle: draft?.title ?? item.skillName,
+                draftDescription: draft?.description ?? '',
+              };
+            })
+          );
           sendJson(res, 200, { requests: enriched });
           return;
         }
@@ -693,7 +762,7 @@ export function createRequestHandler(deps: {
             sendJson(res, 400, { error: 'skillName is required' });
             return;
           }
-          const created = hub.requestPromotion({
+          const created = await hub.requestPromotion({
             owner: caller.username,
             skillName,
             requestedVersion: typeof body.requestedVersion === 'string' ? body.requestedVersion : undefined,
@@ -729,7 +798,7 @@ export function createRequestHandler(deps: {
             return;
           }
           const body = await readJsonBody(req).catch(() => ({} as Record<string, unknown>));
-          const updated = hub.rejectPromotionRequest({
+          const updated = await hub.rejectPromotionRequest({
             id: Number.parseInt(promoRejectMatch[1], 10),
             reviewer: caller.username,
             reviewerRole: caller.role,
@@ -741,7 +810,7 @@ export function createRequestHandler(deps: {
 
         if (method === 'GET' && path === '/api/v1/agents') {
           const query = url.searchParams.get('q') || undefined;
-          sendJson(res, 200, { agents: hub.listAgents({ query }) });
+          sendJson(res, 200, { agents: await hub.listAgents({ query }) });
           return;
         }
 
@@ -775,28 +844,28 @@ export function createRequestHandler(deps: {
             sendJson(res, 403, { error: 'Deleting agents requires admin role' });
             return;
           }
-          const deleted = hub.deleteAgent(agentDelMatch[1], caller.username, caller.role);
+          const deleted = await hub.deleteAgent(agentDelMatch[1], caller.username, caller.role);
           sendJson(res, deleted ? 200 : 404, deleted ? { deleted: true } : { error: 'Agent not found' });
           return;
         }
 
         const authCardMatch = path.match(/^\/api\/v1\/agents\/([a-z0-9-]+)\/agent-card\.json$/);
         if (method === 'GET' && authCardMatch) {
-          const ag = hub.getAgent(authCardMatch[1]);
+          const ag = await hub.getAgent(authCardMatch[1]);
           sendJson(res, ag ? 200 : 404, ag ? ag.agentCard : { error: 'Agent not found' });
           return;
         }
 
         if (method === 'GET' && path === '/api/v1/graph') {
           const mcpRes = await listMcpCatalog({ registryUrl: hub.cfg.mcpRegistryUrl, storage: hub.storage }).catch(() => ({ servers: [] }));
-          sendJson(res, 200, hub.buildDependencyGraph(mcpRes.servers));
+          sendJson(res, 200, await hub.buildDependencyGraph(mcpRes.servers));
           return;
         }
 
         const skillEvalsMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/evals$/);
         if (skillEvalsMatch) {
           if (method === 'GET') {
-            sendJson(res, 200, { evals: hub.listSkillEvals(skillEvalsMatch[1]) });
+            sendJson(res, 200, { evals: await hub.listSkillEvals(skillEvalsMatch[1]) });
             return;
           }
           if (method === 'POST') {
@@ -837,7 +906,7 @@ export function createRequestHandler(deps: {
           }
           const body = await readJsonBody(req).catch(() => ({} as Record<string, unknown>));
           const deprecated = depMatch[2] === 'deprecate';
-          const updated = hub.deprecateSkill({
+          const updated = await hub.deprecateSkill({
             name: depMatch[1],
             version: typeof body.version === 'string' ? body.version : undefined,
             deprecated,
