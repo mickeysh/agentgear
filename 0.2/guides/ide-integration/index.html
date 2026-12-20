@@ -838,7 +838,7 @@
 <p>Connect live MCP (search, load, draft, promote, verify signatures):
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>claude<span class="w"> </span>mcp<span class="w"> </span>add<span class="w"> </span>--transport<span class="w"> </span>http<span class="w"> </span>agentgear<span class="w"> </span>https://&lt;your-agentgear-host&gt;/mcp
 </code></pre></div></p>
-<p>Optional — register the native Plugin Marketplace to install individual skills or multi-skill <code>plugin.v1</code> bundles:
+<p>Optional — register the native Plugin Marketplace to install individual public skills or multi-skill <code>plugin.v1</code> bundles (each <code>.zip</code> archive automatically includes <code>.mcp.json</code> for declared MCP servers):
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>claude<span class="w"> </span>plugin<span class="w"> </span>marketplace<span class="w"> </span>add<span class="w"> </span>https://&lt;your-agentgear-host&gt;/marketplace/claude/.claude-plugin/marketplace.json
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>claude<span class="w"> </span>plugin<span class="w"> </span>install<span class="w"> </span>&lt;skill-or-bundle&gt;@agentgear
 </code></pre></div></p>
