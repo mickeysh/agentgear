@@ -319,7 +319,7 @@ test('MCP server + Hub service end-to-end: save_skill -> promote_skill -> search
     assert.equal(verJson.server.version, '1.2.3');
     assert.equal(verJson._meta['io.modelcontextprotocol.registry/official'].isLatest, true);
 
-    // 9b. Verify list_mcp_servers tool on /mcp
+    // 9b. Verify list_mcp_servers tool on /mcp & auto-bundled .mcp.json in Claude plugin .zip archive
     const listMcpResp = (await handleMcpJsonRpc(
       { id: 10, method: 'tools/call', params: { name: 'list_mcp_servers', arguments: { query: 'k8s' } } },
       regularUser,
@@ -328,6 +328,9 @@ test('MCP server + Hub service end-to-end: save_skill -> promote_skill -> search
     const listMcpData = JSON.parse(listMcpResp.result.content[0].text);
     assert.equal(listMcpData.count, 1);
     assert.equal(listMcpData.servers[0].name, 'com.example/k8s-mcp');
+
+    const skillZipWithMcp = await hub.getOrBuildArchiveByDigest(promoted.release.digest);
+    assert.ok(skillZipWithMcp && skillZipWithMcp.zip.toString('utf8').includes('.mcp.json'));
 
     // 10. Verify Swagger UI (/api/v1) and OpenAPI 3.1 spec (/api/v1/openapi.json)
     const specRes = await callHandler('/api/v1/openapi.json');

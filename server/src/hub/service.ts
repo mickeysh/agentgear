@@ -49,6 +49,7 @@ import type {
 } from '../storage/types.js';
 import { syncMarketplaceMirrorDir } from '../marketplace/exporter.js';
 import { buildZipBuffer } from '../marketplace/zip.js';
+import { listMcpCatalog } from '../mcp/catalog.js';
 
 export interface PublishPluginInput {
   name: string;
@@ -941,6 +942,28 @@ export class AgentGearHubService {
     return this.archiveCache.get(digest) ?? null;
   }
 
+  private async buildMcpJsonForServers(serverIds: readonly string[]): Promise<Buffer | null> {
+    if (!serverIds || serverIds.length === 0) return null;
+    try {
+      const { servers } = await listMcpCatalog({ registryUrl: this.cfg.mcpRegistryUrl, storage: this.storage });
+      const byName = new Map(servers.map((s) => [s.name, s]));
+      const mcpServers: Record<string, { type: string; url: string }> = {};
+      for (const id of serverIds) {
+        const srv = byName.get(id);
+        if (!srv?.remoteUrl) continue;
+        const shortName = srv.name.split('/').pop() || srv.name;
+        mcpServers[shortName] = {
+          type: srv.transport === 'sse' ? 'sse' : 'http',
+          url: srv.remoteUrl,
+        };
+      }
+      if (Object.keys(mcpServers).length === 0) return null;
+      return Buffer.from(JSON.stringify({ mcpServers }, null, 2) + '\n', 'utf8');
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * Build or return a cached Claude-plugin-compatible `.zip` archive for a published digest,
    * pulling & verifying from OCI if needed (survives server restarts).
@@ -972,6 +995,10 @@ export class AgentGearHubService {
           executable: false,
         },
       ];
+      const mcpJson = await this.buildMcpJsonForServers(bundle.mcpServers);
+      if (mcpJson) {
+        zipFiles.push({ path: '.mcp.json', content: mcpJson, executable: false });
+      }
       for (const [relPath, file] of pulled.verified.files) {
         if (relPath === 'plugin.json') continue;
         zipFiles.push({
@@ -1012,6 +1039,10 @@ export class AgentGearHubService {
         executable: false,
       },
     ];
+    const mcpJson = await this.buildMcpJsonForServers(release.mcpServers);
+    if (mcpJson) {
+      zipFiles.push({ path: '.mcp.json', content: mcpJson, executable: false });
+    }
     for (const [relPath, file] of pulled.verified.files) {
       zipFiles.push({
         path: `skills/${release.name}/${relPath}`,
