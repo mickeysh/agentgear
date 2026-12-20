@@ -557,54 +557,125 @@ code, pre, .mono { font-family: var(--ag-font-mono); }
   gap: 8px;
 }
 
-/* Uniform 2-part catalog cards: pills on top row, full-width headline below, aligned separator */
+/* Option A: Clean Header + Status Footer with uniform 2-part separator */
 .skill-grid .card {
   height: 100%;
 }
 
 .skill-grid .card-head {
+  position: relative;
   flex-direction: column;
-  justify-content: flex-start;
+  justify-content: center;
   align-items: stretch;
-  gap: 10px;
+  gap: 0;
   box-sizing: border-box;
-  height: 116px;
+  height: 84px;
+  padding: 13px 34px 13px 14px;
 }
 
-.skill-grid.catalog-skills .card-head {
-  height: 112px;
+.card-check-corner {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 17px;
+  height: 17px;
+  accent-color: var(--ag-accent);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s ease;
 }
 
-.skill-grid.catalog-plugins .card-head,
-.skill-grid.catalog-mcps .card-head,
-.skill-grid.catalog-agents .card-head {
-  height: 116px;
-}
-
-.card-head-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
-  min-height: 22px;
-}
-
-.card-head-pills {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: nowrap;
-  margin-left: auto;
-  overflow: hidden;
+.card:hover .card-check-corner,
+.card.bulk-selected .card-check-corner,
+.card-check-corner:checked,
+.card-check-corner:focus-visible {
+  opacity: 1;
 }
 
 .card-head-main {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
+  gap: 11px;
   width: 100%;
   min-width: 0;
+}
+
+.entity-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11.5px;
+  font-weight: 800;
+  flex-shrink: 0;
+  border: 1px solid var(--ag-line-strong);
+  background: var(--ag-surface);
+  color: var(--ag-ink-2);
+}
+
+.entity-icon.skill {
+  background: rgba(92, 200, 255, 0.1);
+  color: var(--ag-skill, #5cc8ff);
+  border-color: rgba(92, 200, 255, 0.28);
+}
+
+.entity-icon.mcp {
+  background: rgba(74, 222, 128, 0.1);
+  color: var(--ag-mcp, #4ade80);
+  border-color: rgba(74, 222, 128, 0.28);
+}
+
+.entity-icon.bundle {
+  background: rgba(244, 114, 182, 0.1);
+  color: var(--ag-bundle, #f472b6);
+  border-color: rgba(244, 114, 182, 0.28);
+}
+
+.entity-icon.agent {
+  background: rgba(246, 173, 85, 0.1);
+  color: var(--ag-agent, #f6ad55);
+  border-color: rgba(246, 173, 85, 0.28);
+}
+
+.card-foot {
+  border-top: 1px solid var(--ag-line);
+  padding: 8px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--ag-ink-3);
+  background: rgba(16, 21, 28, 0.32);
+}
+
+.card-foot-vis {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+}
+
+.card-foot-vis.pub {
+  color: var(--ag-ok, #34d399);
+}
+
+.card-foot-vis.int {
+  color: var(--ag-warn, #f59e0b);
+}
+
+.card-foot-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.card-foot-signed {
+  color: var(--ag-ok, #34d399);
+  font-weight: 600;
 }
 
 .card-title {

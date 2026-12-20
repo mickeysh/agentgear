@@ -150,28 +150,18 @@ export function AgentsView(props: {
               onClick={() => props.onSelect(a)}
             >
               <div className="card-head">
-                <div className="card-head-top">
-                  {props.canPublish && props.onToggleSelect ? (
-                    <input
-                      type="checkbox"
-                      className="card-check"
-                      checked={isChecked}
-                      aria-label={`Select ${a.name}`}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={() => props.onToggleSelect?.(a.id)}
-                    />
-                  ) : (
-                    <span />
-                  )}
-                  <div className="card-head-pills">
-                    <span className={`pill ${a.isPublic ? 'ok' : 'warn'}`}>
-                      {a.isPublic ? '🌐 Public' : '🔒 Internal'}
-                    </span>
-                    <span className="pill agent">A2A</span>
-                  </div>
-                </div>
+                {props.canPublish && props.onToggleSelect && (
+                  <input
+                    type="checkbox"
+                    className="card-check-corner"
+                    checked={isChecked}
+                    aria-label={`Select ${a.name}`}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={() => props.onToggleSelect?.(a.id)}
+                  />
+                )}
                 <div className="card-head-main">
-                  <div className="mcp-icon-fallback">{a.name.slice(0, 2).toUpperCase()}</div>
+                  <div className="entity-icon agent">{a.name.slice(0, 2).toUpperCase()}</div>
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <h3 className="card-title">{a.name}</h3>
                     <div className="card-slug mono">
@@ -200,6 +190,14 @@ export function AgentsView(props: {
                     </span>
                   ))}
                 </div>
+              </div>
+              <div className="card-foot">
+                <span className={`card-foot-vis ${a.isPublic ? 'pub' : 'int'}`}>
+                  {a.isPublic ? '🌐 Public' : '🔒 Internal'}
+                </span>
+                <span className="card-foot-meta">
+                  <span>A2A</span>
+                </span>
               </div>
             </article>
             );

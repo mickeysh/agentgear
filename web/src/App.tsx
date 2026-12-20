@@ -1594,32 +1594,22 @@ export function App() {
                       onClick={() => void openSkill(s)}
                     >
                       <div className="card-head">
-                        <div className="card-head-top">
-                          {me?.canPublish ? (
-                            <input
-                              type="checkbox"
-                              className="card-check"
-                              checked={isChecked}
-                              aria-label={`Select ${s.title}`}
-                              onClick={(e) => e.stopPropagation()}
-                              onChange={() => toggleSelection(setSelectedSkillIds, s.name)}
-                            />
-                          ) : (
-                            <span />
-                          )}
-                          <div className="card-head-pills">
-                            <span className={`pill ${s.isPublic ? 'ok' : 'warn'}`}>
-                              {s.isPublic ? '🌐 Public' : '🔒 Internal'}
-                            </span>
-                            {s.signatureDigest && <span className="pill ok">✓ Signed</span>}
-                            <span className="pill accent">{s.origin}</span>
-                          </div>
-                        </div>
+                        {me?.canPublish && (
+                          <input
+                            type="checkbox"
+                            className="card-check-corner"
+                            checked={isChecked}
+                            aria-label={`Select ${s.title}`}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={() => toggleSelection(setSelectedSkillIds, s.name)}
+                          />
+                        )}
                         <div className="card-head-main">
+                          <div className="entity-icon skill">{s.title.slice(0, 2).toUpperCase()}</div>
                           <div style={{ minWidth: 0, flex: 1 }}>
                             <h3 className="card-title">{s.title}</h3>
                             <div className="card-slug mono">
-                              {s.name} · v{s.latestVersion} ({s.versionCount} rev)
+                              {s.name} · v{s.latestVersion}
                             </div>
                           </div>
                         </div>
@@ -1641,6 +1631,15 @@ export function App() {
                             </span>
                           ))}
                         </div>
+                      </div>
+                      <div className="card-foot">
+                        <span className={`card-foot-vis ${s.isPublic ? 'pub' : 'int'}`}>
+                          {s.isPublic ? '🌐 Public' : '🔒 Internal'}
+                        </span>
+                        <span className="card-foot-meta">
+                          {s.signatureDigest && <span className="card-foot-signed">✓ Signed</span>}
+                          <span>{s.origin}</span>
+                        </span>
                       </div>
                     </article>
                     );
@@ -1732,32 +1731,18 @@ export function App() {
                         }}
                       >
                         <div className="card-head">
-                          <div className="card-head-top">
-                            {me?.canPublish ? (
-                              <input
-                                type="checkbox"
-                                className="card-check"
-                                checked={isChecked}
-                                aria-label={`Select ${p.title}`}
-                                onClick={(e) => e.stopPropagation()}
-                                onChange={() => toggleSelection(setSelectedPluginIds, p.name)}
-                              />
-                            ) : (
-                              <span />
-                            )}
-                            <div className="card-head-pills">
-                              <span className={`pill ${p.isPublic ? 'ok' : 'warn'}`}>
-                                {p.isPublic ? '🌐 Public' : '🔒 Internal'}
-                              </span>
-                              {p.signatureDigest ? (
-                                <span className="pill bundle">✓ Signed</span>
-                              ) : (
-                                <span className="pill bundle">plugin.v1</span>
-                              )}
-                            </div>
-                          </div>
+                          {me?.canPublish && (
+                            <input
+                              type="checkbox"
+                              className="card-check-corner"
+                              checked={isChecked}
+                              aria-label={`Select ${p.title}`}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={() => toggleSelection(setSelectedPluginIds, p.name)}
+                            />
+                          )}
                           <div className="card-head-main">
-                            <div className="mcp-icon-fallback">{p.title.slice(0, 2).toUpperCase()}</div>
+                            <div className="entity-icon bundle">{p.title.slice(0, 2).toUpperCase()}</div>
                             <div style={{ minWidth: 0, flex: 1 }}>
                               <h3 className="card-title">{p.title}</h3>
                               <div className="card-slug mono">
@@ -1783,6 +1768,15 @@ export function App() {
                               </span>
                             ))}
                           </div>
+                        </div>
+                        <div className="card-foot">
+                          <span className={`card-foot-vis ${p.isPublic ? 'pub' : 'int'}`}>
+                            {p.isPublic ? '🌐 Public' : '🔒 Internal'}
+                          </span>
+                          <span className="card-foot-meta">
+                            {p.signatureDigest && <span className="card-foot-signed">✓ Signed</span>}
+                            <span>plugin.v1</span>
+                          </span>
                         </div>
                       </article>
                     );
@@ -1888,35 +1882,21 @@ export function App() {
                       onClick={() => openMcp(m)}
                     >
                       <div className="card-head">
-                        <div className="card-head-top">
-                          {me?.canPublish ? (
-                            <input
-                              type="checkbox"
-                              className="card-check"
-                              checked={isChecked}
-                              aria-label={`Select ${m.title}`}
-                              onClick={(e) => e.stopPropagation()}
-                              onChange={() => toggleSelection(setSelectedMcpIds, m.name)}
-                            />
-                          ) : (
-                            <span />
-                          )}
-                          <div className="card-head-pills">
-                            <span className={`pill ${m.isPublic ? 'ok' : 'warn'}`}>
-                              {m.isPublic ? '🌐 Public' : '🔒 Internal'}
-                            </span>
-                            {m.hasOverride ? (
-                              <span className="pill ok">edited</span>
-                            ) : m.category ? (
-                              <span className="pill accent">{m.category}</span>
-                            ) : null}
-                          </div>
-                        </div>
+                        {me?.canPublish && (
+                          <input
+                            type="checkbox"
+                            className="card-check-corner"
+                            checked={isChecked}
+                            aria-label={`Select ${m.title}`}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={() => toggleSelection(setSelectedMcpIds, m.name)}
+                          />
+                        )}
                         <div className="card-head-main">
                           {m.iconUrl ? (
                             <img className="mcp-icon" src={m.iconUrl} alt={m.title} />
                           ) : (
-                            <div className="mcp-icon-fallback">{m.title.slice(0, 2).toUpperCase()}</div>
+                            <div className="entity-icon mcp">{m.title.slice(0, 2).toUpperCase()}</div>
                           )}
                           <div style={{ minWidth: 0, flex: 1 }}>
                             <h3 className="card-title">{m.title}</h3>
@@ -1941,6 +1921,15 @@ export function App() {
                             </span>
                           ))}
                         </div>
+                      </div>
+                      <div className="card-foot">
+                        <span className={`card-foot-vis ${m.isPublic ? 'pub' : 'int'}`}>
+                          {m.isPublic ? '🌐 Public' : '🔒 Internal'}
+                        </span>
+                        <span className="card-foot-meta">
+                          {m.category && <span>{m.category}</span>}
+                          {m.hasOverride && <span className="card-foot-signed">edited</span>}
+                        </span>
                       </div>
                     </article>
                     );
