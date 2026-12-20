@@ -925,7 +925,7 @@
 <ul>
 <li><strong><a href="https://github.com/NVIDIA/agent-package-spec">NVIDIA Agent Package Specification (<code>agent.package/v1</code>)</a></strong> — immutable <code>skill.v1</code> and <code>plugin.v1</code> OCI 1.1 artifacts with SHA-256 file inventories and OCI 1.1 Referrer attestations.</li>
 <li><strong><a href="https://agentskills.io/specification">Agent Skills Specification (<code>agentskills.io</code>)</a></strong> — portable <code>SKILL.md</code> playbooks with YAML frontmatter, references, scripts, and assets.</li>
-<li><strong><a href="https://github.com/modelcontextprotocol/registry">Official MCP Registry</a></strong> — federate <code>/v0/servers</code> alongside hub-registered custom MCP servers.</li>
+<li><strong><a href="https://github.com/modelcontextprotocol/registry">Official MCP Registry</a></strong> — expose <code>/v0/servers</code> &amp; <code>/v0.1/servers</code> natively (merging federated upstream servers, live UI overlays, and custom MCPs) and optionally deploy the Official MCP Registry bundled in the same Helm chart and PostgreSQL database.</li>
 <li><strong><a href="https://github.com/google-a2a/A2A">A2A <code>AgentCard</code></a></strong> — import and serve <code>/.well-known/agent-card.json</code> records for autonomous agents.</li>
 </ul>
 <hr />
@@ -939,11 +939,11 @@
   end
 
   subgraph Hub["AgentGear Server (Node 26)"]
-    API["REST / SSE / Web UI"]
+    API["REST / SSE / Web UI&lt;br/&gt;+ /v0.1/servers &amp; /icons/*"]
     MCP["Built-in /mcp Server&lt;br/&gt;(OAuth 2.1 + PKCE)"]
     MKT["Claude HTTP Marketplace&lt;br/&gt;(.zip archives)"]
     SIGN["Ed25519 DSSE Signer&lt;br/&gt;(APS §13)"]
-    DB[("SQLite WAL&lt;br/&gt;Drafts · RBAC · Audit · Evals")]
+    DB[("SQLite WAL or PostgreSQL&lt;br/&gt;Drafts · RBAC · Audit · Evals")]
   end
 
   subgraph Infra["Open Standards Backends"]
