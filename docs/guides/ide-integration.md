@@ -1,0 +1,73 @@
+# Zero-CLI IDE Integration
+
+AgentGear requires **zero custom client CLI** on developer machines. Every supported IDE connects using its built-in **Streamable HTTP MCP** transport (with OAuth 2.1 + PKCE SSO) or native plugin marketplace.
+
+=== "Claude Code"
+
+    Connect live MCP (search, load, draft, promote, verify signatures):
+    ```bash
+    claude mcp add --transport http agentgear https://<your-agentgear-host>/mcp
+    ```
+
+    Optional — register the native Plugin Marketplace to install individual skills or multi-skill `plugin.v1` bundles:
+    ```bash
+    claude plugin marketplace add https://<your-agentgear-host>/marketplace/claude/.claude-plugin/marketplace.json
+    claude plugin install <skill-or-bundle>@agentgear
+    ```
+
+=== "Cursor"
+
+    Add to `~/.cursor/mcp.json` (global) or `.cursor/mcp.json` (workspace):
+    ```json
+    {
+      "mcpServers": {
+        "agentgear": {
+          "url": "https://<your-agentgear-host>/mcp"
+        }
+      }
+    }
+    ```
+    Open **Cursor Settings → MCP**, toggle **agentgear** on, and click **Authenticate** to complete OIDC SSO.
+
+=== "VS Code"
+
+    Add to `.vscode/mcp.json`:
+    ```json
+    {
+      "servers": {
+        "agentgear": {
+          "type": "http",
+          "url": "https://<your-agentgear-host>/mcp"
+        }
+      }
+    }
+    ```
+
+    If you also run a private Official MCP Registry, enable 1-click gallery installs in VS Code `settings.json`:
+    ```json
+    {
+      "chat.mcp.gallery.enabled": true,
+      "chat.mcp.gallery.serviceUrl": "https://<your-mcp-registry-host>"
+    }
+    ```
+
+=== "Grok Build"
+
+    Register in one command:
+    ```bash
+    grok mcp add --transport http agentgear https://<your-agentgear-host>/mcp
+    ```
+    Or add the `mcpServers` JSON snippet shown under the **Cursor** tab to `mcp.json`.
+
+=== "ORAS / Runtime Agents"
+
+    Pull any immutable APS v1 artifact directly from your OCI registry:
+    ```bash
+    oras pull <oci-registry>/<prefix>/<skill-name>:<version>
+    ```
+
+    Or subscribe to live publish events via SSE from autonomous agents:
+    ```bash
+    curl -sS https://<your-agentgear-host>/api/v1/catalog
+    curl -N -H "Authorization: Bearer <service-token>" https://<your-agentgear-host>/api/v1/events
+    ```

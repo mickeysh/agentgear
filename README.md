@@ -1,5 +1,7 @@
 # AgentGear
 
+> **Full Documentation (Versioned):** https://mickeysh.github.io/agentgear/
+
 **Vendor-neutral, OCI-native Agent Skills, Plugins, MCP & A2A Agent Hub** implementing the [NVIDIA Agent Package Specification (`agent.package/v1`)](https://github.com/NVIDIA/agent-package-spec), the [Agent Skills Specification (`agentskills.io`)](https://agentskills.io/specification), the [Official MCP Registry](https://github.com/modelcontextprotocol/registry), and [A2A AgentCard](https://github.com/google-a2a/A2A).
 
 Store immutable, cryptographically signed skill and multi-skill plugin packages in any OCI 1.1 registry (Harbor, GHCR, ACR, ECR, Zot) and distribute them across **Claude Code, Cursor, VS Code, Grok Build**, and autonomous runtime agents — with **zero custom client CLI required**.

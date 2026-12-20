@@ -1,0 +1,75 @@
+site_name: AgentGear
+site_description: Vendor-neutral, OCI-native Agent Skills, Plugins, MCP & A2A Agent Hub implementing NVIDIA APS v1
+site_url: https://mickeysh.github.io/agentgear/
+repo_url: https://github.com/mickeysh/agentgear
+repo_name: mickeysh/agentgear
+edit_uri: edit/main/docs/
+
+theme:
+  name: material
+  language: en
+  palette:
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: light blue
+      accent: cyan
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.instant
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.tabs.link
+
+extra:
+  version:
+    provider: mike
+    default: latest
+
+extra_css:
+  - stylesheets/nordic-steel.css
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - tables
+  - toc:
+      permalink: true
+
+nav:
+  - Home: index.md
+  - Getting Started:
+      - Quickstart: getting-started/quickstart.md
+      - Configuration & OIDC: getting-started/configuration.md
+  - Guides:
+      - Zero-CLI IDE Integration: guides/ide-integration.md
+      - APS v1 Skills & Plugin Bundles: guides/aps-packaging.md
+      - Supply-Chain Signing & Evals: guides/supply-chain-signing.md
+      - RBAC, Approvals & Governance: guides/governance-rbac.md
+      - MCP Federation, A2A Agents & Graph: guides/ecosystem.md
+  - Reference:
+      - REST, SSE & MCP Tool API: reference/api.md

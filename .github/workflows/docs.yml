@@ -1,0 +1,60 @@
+name: Docs
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version label to publish (e.g. 0.2 or dev)'
+        required: false
+        default: ''
+      alias:
+        description: 'Optional alias (e.g. latest)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  deploy-docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install MkDocs Material & mike
+        run: pip install --no-cache-dir mkdocs-material mike
+
+      - name: Configure git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Deploy versioned docs with mike
+        run: |
+          if [ -n "${{ github.event.inputs.version }}" ]; then
+            VER="${{ github.event.inputs.version }}"
+            ALIAS="${{ github.event.inputs.alias }}"
+            if [ -n "$ALIAS" ]; then
+              mike deploy --push --update-aliases "$VER" "$ALIAS"
+              mike set-default --push "$ALIAS"
+            else
+              mike deploy --push "$VER"
+            fi
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            RAW_TAG="${GITHUB_REF#refs/tags/v}"
+            # Map v0.2.0 -> 0.2 (major.minor) with latest alias
+            MINOR_VER=$(echo "$RAW_TAG" | awk -F. '{print $1"."$2}')
+            mike deploy --push --update-aliases "$MINOR_VER" latest
+            mike set-default --push latest
+          else
+            mike deploy --push dev
+          fi
