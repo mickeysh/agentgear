@@ -540,7 +540,7 @@ export function DependencyGraphView(props: { graph: DependencyGraphData | null; 
           borderRadius: 12,
           border: '1px solid var(--ag-line)',
           background:
-            'radial-gradient(circle at 1px 1px, rgba(115, 200, 253, 0.12) 1px, transparent 0) 0 0 / 24px 24px, #060b16',
+            'radial-gradient(circle at 1px 1px, rgba(56, 189, 248, 0.12) 1px, transparent 0) 0 0 / 24px 24px, #0d1219',
           overflow: 'hidden',
           cursor: dragging ? 'grabbing' : 'grab',
           userSelect: 'none',
@@ -631,7 +631,7 @@ export function DependencyGraphView(props: { graph: DependencyGraphData | null; 
                   />
                   {e.weight > 1 && (
                     <g opacity={connectedEdges ? (isHighlighted ? 1 : 0.1) : 0.9}>
-                      <rect x={mx - 15} y={my - 9} width={30} height={17} rx={8.5} fill="#080e1a" stroke={stroke} strokeWidth={1} />
+                      <rect x={mx - 15} y={my - 9} width={30} height={17} rx={8.5} fill="#10151c" stroke={stroke} strokeWidth={1} />
                       <text x={mx} y={my + 3} fill="#e2e8f0" fontSize={9.5} fontWeight={700} textAnchor="middle" fontFamily="monospace">
                         ×{e.weight}
                       </text>
@@ -673,8 +673,8 @@ export function DependencyGraphView(props: { graph: DependencyGraphData | null; 
                     width={GRAPH_NODE_W}
                     height={GRAPH_NODE_H}
                     rx={9}
-                    fill={isSelected ? '#122645' : n.isCluster ? '#0f1c33' : '#0d172b'}
-                    stroke={isSelected || isHovered || n.isCluster ? st.color : '#223659'}
+                    fill={isSelected ? '#1f2b3b' : n.isCluster ? '#1b2430' : '#171e28'}
+                    stroke={isSelected || isHovered || n.isCluster ? st.color : '#2c394b'}
                     strokeWidth={isSelected ? 2 : isHovered ? 1.6 : n.isCluster ? 1.3 : 1}
                     strokeDasharray={n.isCluster ? '5 3' : undefined}
                   />
@@ -703,7 +703,7 @@ export function DependencyGraphView(props: { graph: DependencyGraphData | null; 
             right: 14,
             padding: '5px 10px',
             borderRadius: 999,
-            background: 'rgba(8, 14, 26, 0.88)',
+            background: 'rgba(16, 21, 28, 0.90)',
             border: '1px solid var(--ag-line)',
             fontSize: 11,
             color: 'var(--ag-ink-2)',

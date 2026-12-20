@@ -3,25 +3,25 @@
   --ag-font-sans: 'Assistant', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --ag-font-mono: 'Source Code Pro', ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
 
-  --ag-screen: #080e1a;
-  --ag-surface: #0b1324;
-  --ag-topnav: #080e1a;
-  --ag-card: #0e182c;
-  --ag-card-head: #121f38;
-  --ag-row-hover: #162644;
-  --ag-sidenav: #080e1a;
-  --ag-field: #0f1b31;
-  --ag-active-bg: #132c4d;
+  --ag-screen: #10151c;
+  --ag-surface: #141b24;
+  --ag-topnav: #10151c;
+  --ag-card: #171e28;
+  --ag-card-head: #1e2734;
+  --ag-row-hover: #222d3c;
+  --ag-sidenav: #10151c;
+  --ag-field: #131a24;
+  --ag-active-bg: #1e2d40;
 
-  --ag-line: #1c2c4a;
-  --ag-line-strong: #2b4470;
-  --ag-ink: #e8f1ff;
-  --ag-ink-2: #bfd3f2;
-  --ag-ink-3: #7f9ec9;
+  --ag-line: #2c394b;
+  --ag-line-strong: #3b4c63;
+  --ag-ink: #eef2f6;
+  --ag-ink-2: #b7c4d6;
+  --ag-ink-3: #7c8fa8;
 
-  --ag-accent: #5cc8ff;
-  --ag-accent-hover: #9be0ff;
-  --ag-accent-soft: rgba(92, 200, 255, 0.16);
+  --ag-accent: #38bdf8;
+  --ag-accent-hover: #7dd3fc;
+  --ag-accent-soft: rgba(56, 189, 248, 0.14);
   --ag-ok: #4eead8;
   --ag-ok-soft: rgba(78, 234, 216, 0.13);
   --ag-warn: #f0b468;
@@ -31,7 +31,7 @@
 
   --ag-radius: 8px;
   --ag-radius-sm: 6px;
-  --ag-shadow: 0 6px 20px rgba(3, 9, 22, 0.55);
+  --ag-shadow: 0 6px 20px rgba(4, 8, 14, 0.55);
 }
 
 :root[data-theme='light'] {
@@ -109,8 +109,8 @@ code, pre, .mono { font-family: var(--ag-font-mono); }
   width: 28px;
   height: 28px;
   border-radius: 7px;
-  background: linear-gradient(135deg, var(--ag-accent), var(--ag-ok));
-  color: #081224;
+  background: linear-gradient(135deg, #38bdf8, #818cf8);
+  color: #090d14;
   display: grid;
   place-items: center;
   font-weight: 800;
@@ -656,7 +656,7 @@ code, pre, .mono { font-family: var(--ag-font-mono); }
 
 /* Rendered Markdown Skill Viewer (inline code highlight pills) */
 .md-view {
-  background: #080e1a;
+  background: #10151c;
   border: 1px solid var(--ag-line);
   border-radius: var(--ag-radius);
   padding: 16px 18px;
@@ -723,7 +723,7 @@ code, pre, .mono { font-family: var(--ag-font-mono); }
 }
 
 .code-box {
-  background: #050d1d;
+  background: #0d1219;
   border: 1px solid var(--ag-line);
   border-radius: var(--ag-radius-sm);
   padding: 10px 12px;
@@ -831,7 +831,7 @@ code, pre, .mono { font-family: var(--ag-font-mono); }
 
 /* Skill Revision Diff Viewer */
 .diff-box {
-  background: #060b16;
+  background: #0d1219;
   border: 1px solid var(--ag-line);
   border-radius: var(--ag-radius);
   overflow: hidden;
@@ -1059,7 +1059,7 @@ code, pre, .mono { font-family: var(--ag-font-mono); }
   border: 1px solid var(--ag-line);
   border-radius: var(--ag-radius-sm);
   overflow: hidden;
-  background: #050d1d;
+  background: #0d1219;
 }
 
 :root[data-theme='light'] .snippet {
