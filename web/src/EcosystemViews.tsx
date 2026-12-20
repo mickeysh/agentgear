@@ -46,15 +46,28 @@ export function AgentsView(props: {
   onOpenRegister: () => void;
 }) {
   const [query, setQuery] = useState('');
+  const [tagFilter, setTagFilter] = useState('');
+
+  const allTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const a of props.agents) {
+      for (const t of a.tags) {
+        counts.set(t, (counts.get(t) || 0) + 1);
+      }
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [props.agents]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return props.agents;
-    return props.agents.filter((a) =>
-      `${a.id} ${a.name} ${a.description} ${a.url} ${a.skills.join(' ')} ${a.mcpServers.join(' ')} ${a.tags.join(' ')}`
+    return props.agents.filter((a) => {
+      if (tagFilter && !a.tags.includes(tagFilter)) return false;
+      if (!q) return true;
+      return `${a.id} ${a.name} ${a.description} ${a.url} ${a.skills.join(' ')} ${a.mcpServers.join(' ')} ${a.tags.join(' ')}`
         .toLowerCase()
-        .includes(q)
-    );
-  }, [props.agents, query]);
+        .includes(q);
+    });
+  }, [props.agents, query, tagFilter]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -66,13 +79,36 @@ export function AgentsView(props: {
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>
-        <span className="pill">{filtered.length} agents</span>
+        <span className="pill">
+          {filtered.length} of {props.agents.length} agents
+        </span>
         {props.canPublish && (
           <button className="btn" onClick={props.onOpenRegister}>
             + Register / Import Agent
           </button>
         )}
       </div>
+
+      {allTags.length > 0 && (
+        <div className="filter-bar">
+          <span className="filter-label">Filter by Tag:</span>
+          <button
+            className={`filter-pill ${tagFilter === '' ? 'active' : ''}`}
+            onClick={() => setTagFilter('')}
+          >
+            All ({props.agents.length})
+          </button>
+          {allTags.map(([tag, count]) => (
+            <button
+              key={tag}
+              className={`filter-pill ${tagFilter === tag ? 'active' : ''}`}
+              onClick={() => setTagFilter(tagFilter === tag ? '' : tag)}
+            >
+              #{tag} ({count})
+            </button>
+          ))}
+        </div>
+      )}
 
       {filtered.length === 0 ? (
         <div className="banner">

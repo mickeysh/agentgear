@@ -236,14 +236,17 @@ export function App() {
   // Per-page search & filter states
   const [skillQuery, setSkillQuery] = useState('');
   const [mcpFilter, setMcpFilter] = useState<string>('');
+  const [skillTagFilter, setSkillTagFilter] = useState<string>('');
   const [mcpQuery, setMcpQuery] = useState('');
   const [mcpCategoryFilter, setMcpCategoryFilter] = useState<string>('');
+  const [mcpTagFilter, setMcpTagFilter] = useState<string>('');
   const [mcpOnlyLinked, setMcpOnlyLinked] = useState<boolean>(false);
 
   const [catalog, setCatalog] = useState<CatalogSkill[]>([]);
   const [plugins, setPlugins] = useState<PluginBundle[]>([]);
   const [selectedPlugin, setSelectedPlugin] = useState<PluginBundle | null>(null);
   const [pluginQuery, setPluginQuery] = useState('');
+  const [pluginTagFilter, setPluginTagFilter] = useState<string>('');
   const [showPluginBuilder, setShowPluginBuilder] = useState(false);
   const [pluginName, setPluginName] = useState('');
   const [pluginTitle, setPluginTitle] = useState('');
@@ -657,15 +660,47 @@ export function App() {
     return [...counts.entries()].sort((a, b) => b[1] - a[1]);
   }, [catalog]);
 
+  const allSkillTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const s of catalog) {
+      for (const t of s.tags) {
+        counts.set(t, (counts.get(t) || 0) + 1);
+      }
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [catalog]);
+
   const filteredCatalog = useMemo(() => {
     const q = skillQuery.trim().toLowerCase();
     return catalog.filter((s) => {
       if (mcpFilter && !s.mcpServers.includes(mcpFilter)) return false;
+      if (skillTagFilter && !s.tags.includes(skillTagFilter)) return false;
       if (!q) return true;
       const hay = `${s.name} ${s.title} ${s.description} ${s.tags.join(' ')} ${s.mcpServers.join(' ')}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [catalog, skillQuery, mcpFilter]);
+  }, [catalog, skillQuery, mcpFilter, skillTagFilter]);
+
+  const allPluginTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of plugins) {
+      for (const t of p.tags) {
+        counts.set(t, (counts.get(t) || 0) + 1);
+      }
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [plugins]);
+
+  const filteredPlugins = useMemo(() => {
+    const q = pluginQuery.trim().toLowerCase();
+    return plugins.filter((p) => {
+      if (pluginTagFilter && !p.tags.includes(pluginTagFilter)) return false;
+      if (!q) return true;
+      return `${p.name} ${p.title} ${p.description} ${p.skills.join(' ')} ${p.mcpServers.join(' ')} ${p.tags.join(' ')}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [plugins, pluginQuery, pluginTagFilter]);
 
   const mcpCategories = useMemo(() => {
     const counts = new Map<string, number>();
@@ -676,16 +711,27 @@ export function App() {
     return [...counts.entries()].sort((a, b) => b[1] - a[1]);
   }, [mcpCatalog]);
 
+  const allMcpTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const m of mcpCatalog) {
+      for (const t of m.tags) {
+        counts.set(t, (counts.get(t) || 0) + 1);
+      }
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [mcpCatalog]);
+
   const filteredMcp = useMemo(() => {
     const q = mcpQuery.trim().toLowerCase();
     return mcpCatalog.filter((m) => {
       if (mcpCategoryFilter && (m.category || 'uncategorized') !== mcpCategoryFilter) return false;
+      if (mcpTagFilter && !m.tags.includes(mcpTagFilter)) return false;
       if (mcpOnlyLinked && m.linkedSkills.length === 0) return false;
       if (!q) return true;
       const hay = `${m.name} ${m.title} ${m.description} ${m.category || ''} ${m.tags.join(' ')} ${m.toolCategories.join(' ')}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [mcpCatalog, mcpQuery, mcpCategoryFilter, mcpOnlyLinked]);
+  }, [mcpCatalog, mcpQuery, mcpCategoryFilter, mcpTagFilter, mcpOnlyLinked]);
 
   const copyText = (key: string, text: string) => {
     void navigator.clipboard.writeText(text);
@@ -1359,6 +1405,27 @@ export function App() {
                 </div>
               )}
 
+              {allSkillTags.length > 0 && (
+                <div className="filter-bar">
+                  <span className="filter-label">Filter by Tag:</span>
+                  <button
+                    className={`filter-pill ${skillTagFilter === '' ? 'active' : ''}`}
+                    onClick={() => setSkillTagFilter('')}
+                  >
+                    All ({catalog.length})
+                  </button>
+                  {allSkillTags.map(([tag, count]) => (
+                    <button
+                      key={tag}
+                      className={`filter-pill ${skillTagFilter === tag ? 'active' : ''}`}
+                      onClick={() => setSkillTagFilter(skillTagFilter === tag ? '' : tag)}
+                    >
+                      #{tag} ({count})
+                    </button>
+                  ))}
+                </div>
+              )}
+
               {filteredCatalog.length === 0 ? (
                 <div className="banner">No matching published skills found.</div>
               ) : (
@@ -1419,7 +1486,9 @@ export function App() {
                     onChange={(e) => setPluginQuery(e.target.value)}
                   />
                 </div>
-                <span className="pill bundle">{plugins.length} bundles</span>
+                <span className="pill bundle">
+                  {filteredPlugins.length} of {plugins.length} bundles
+                </span>
                 {me?.canPublish && (
                   <button
                     className="btn"
@@ -1443,24 +1512,38 @@ export function App() {
                 )}
               </div>
 
-              {plugins.length === 0 ? (
+              {allPluginTags.length > 0 && (
+                <div className="filter-bar">
+                  <span className="filter-label">Filter by Tag:</span>
+                  <button
+                    className={`filter-pill ${pluginTagFilter === '' ? 'active' : ''}`}
+                    onClick={() => setPluginTagFilter('')}
+                  >
+                    All ({plugins.length})
+                  </button>
+                  {allPluginTags.map(([tag, count]) => (
+                    <button
+                      key={tag}
+                      className={`filter-pill ${pluginTagFilter === tag ? 'active' : ''}`}
+                      onClick={() => setPluginTagFilter(pluginTagFilter === tag ? '' : tag)}
+                    >
+                      #{tag} ({count})
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {filteredPlugins.length === 0 ? (
                 <div className="banner">
-                  No multi-skill plugin bundles published yet.
-                  {me?.canPublish
-                    ? ' Click "+ New Plugin Bundle" to package related skills into a single signed APS plugin.v1 OCI artifact.'
-                    : ' Sign in as a publisher to create multi-skill plugin.v1 bundles.'}
+                  {plugins.length === 0
+                    ? me?.canPublish
+                      ? 'No multi-skill plugin bundles published yet. Click "+ New Plugin Bundle" to package related skills into a single signed APS plugin.v1 OCI artifact.'
+                      : 'No multi-skill plugin bundles published yet. Sign in as a publisher to create multi-skill plugin.v1 bundles.'
+                    : 'No plugin bundles match your current search or tag filter.'}
                 </div>
               ) : (
                 <div className="skill-grid">
-                  {plugins
-                    .filter((p) => {
-                      const q = pluginQuery.trim().toLowerCase();
-                      if (!q) return true;
-                      return `${p.name} ${p.title} ${p.description} ${p.skills.join(' ')} ${p.mcpServers.join(' ')}`
-                        .toLowerCase()
-                        .includes(q);
-                    })
-                    .map((p) => (
+                  {filteredPlugins.map((p) => (
                       <article
                         key={p.name}
                         className={`card clickable ${selectedPlugin?.name === p.name ? 'selected' : ''}`}
@@ -1577,6 +1660,27 @@ export function App() {
                   >
                     Has Linked Skills ({mcpCatalog.filter((m) => m.linkedSkills.length > 0).length})
                   </button>
+                </div>
+              )}
+
+              {allMcpTags.length > 0 && (
+                <div className="filter-bar">
+                  <span className="filter-label">Filter by Tag:</span>
+                  <button
+                    className={`filter-pill ${mcpTagFilter === '' ? 'active' : ''}`}
+                    onClick={() => setMcpTagFilter('')}
+                  >
+                    All ({mcpCatalog.length})
+                  </button>
+                  {allMcpTags.map(([tag, count]) => (
+                    <button
+                      key={tag}
+                      className={`filter-pill ${mcpTagFilter === tag ? 'active' : ''}`}
+                      onClick={() => setMcpTagFilter(mcpTagFilter === tag ? '' : tag)}
+                    >
+                      #{tag} ({count})
+                    </button>
+                  ))}
                 </div>
               )}
 
