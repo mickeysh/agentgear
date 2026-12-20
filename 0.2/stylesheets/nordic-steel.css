@@ -1,0 +1,31 @@
+/* AgentGear Nordic Steel Docs Theme */
+[data-md-color-scheme="slate"] {
+  --md-default-bg-color: #10151c;
+  --md-default-fg-color: #eef2f6;
+  --md-default-fg-color--light: #b7c4d6;
+  --md-default-fg-color--lighter: #7c8fa8;
+  --md-primary-fg-color: #171e28;
+  --md-primary-bg-color: #eef2f6;
+  --md-accent-fg-color: #38bdf8;
+  --md-typeset-a-color: #38bdf8;
+  --md-code-bg-color: #0d1219;
+  --md-code-fg-color: #dbeafe;
+  --md-admonition-bg-color: #171e28;
+  --md-footer-bg-color: #0d1219;
+  --md-footer-bg-color--dark: #0a0e14;
+}
+
+[data-md-color-scheme="slate"] .md-header,
+[data-md-color-scheme="slate"] .md-tabs {
+  background-color: #10151c;
+  border-bottom: 1px solid #2c394b;
+}
+
+[data-md-color-scheme="slate"] .md-typeset table:not([class]) {
+  background-color: #171e28;
+  border: 1px solid #2c394b;
+}
+
+[data-md-color-scheme="slate"] .md-typeset table:not([class]) th {
+  background-color: #1e2734;
+}
