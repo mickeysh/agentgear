@@ -14,6 +14,7 @@ Protected by OIDC Bearer JWT (advertised via RFC 9728 `/.well-known/oauth-protec
 | `list_plugins` | List published APS `plugin.v1` multi-skill bundles |
 | `verify_skill_signature` | Live-verify a skill's OCI 1.1 Referrer Ed25519 DSSE signature |
 | `list_agents` | List registered A2A `AgentCard` agents and their linked skills/MCPs |
+| `list_mcp_servers` | List MCP servers from the merged catalog (federated + overlays + custom) with URLs, categories, auth, and linked skills |
 
 ---
 

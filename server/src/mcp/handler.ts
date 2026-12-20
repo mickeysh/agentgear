@@ -4,6 +4,7 @@
  */
 import type { CallerIdentity } from '../auth/auth.js';
 import type { AgentGearHubService } from '../hub/service.js';
+import { listMcpCatalog } from './catalog.js';
 
 interface JsonRpcRequest {
   jsonrpc?: string;
@@ -122,6 +123,17 @@ const MCP_TOOLS = [
       type: 'object',
       properties: {
         query: { type: 'string', description: 'Optional keyword search across agent name, description, skills, and MCP servers' },
+      },
+    },
+  },
+  {
+    name: 'list_mcp_servers',
+    description: 'List MCP servers from the merged AgentGear MCP Catalog (federated Official MCP Registry + UI overrides + custom MCP servers) with their remote URLs, categories, auth, and linked skills.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Optional keyword search across name, title, description, category, tags, and URL' },
+        category: { type: 'string', description: 'Optional category filter (e.g. "observability", "database")' },
       },
     },
   },
@@ -340,6 +352,45 @@ export async function handleMcpJsonRpc(
     if (toolName === 'list_agents') {
       const query = typeof args.query === 'string' ? args.query : undefined;
       return ok(id, toolText(JSON.stringify({ agents: await hub.listAgents({ query }) }, null, 2)));
+    }
+
+    if (toolName === 'list_mcp_servers') {
+      const query = typeof args.query === 'string' ? args.query.trim().toLowerCase() : '';
+      const category = typeof args.category === 'string' ? args.category.trim().toLowerCase() : '';
+      const { servers } = await listMcpCatalog({ registryUrl: hub.cfg.mcpRegistryUrl, storage: hub.storage });
+      const filtered = servers.filter((s) => {
+        if (category && (s.category || '').toLowerCase() !== category) return false;
+        if (query) {
+          const hay = `${s.name} ${s.title} ${s.description} ${s.category || ''} ${s.remoteUrl || ''} ${s.tags.join(' ')}`.toLowerCase();
+          if (!hay.includes(query)) return false;
+        }
+        return true;
+      });
+      return ok(
+        id,
+        toolText(
+          JSON.stringify(
+            {
+              count: filtered.length,
+              servers: filtered.map((s) => ({
+                name: s.name,
+                title: s.title,
+                description: s.description,
+                version: s.version,
+                remoteUrl: s.remoteUrl,
+                transport: s.transport,
+                category: s.category,
+                owner: s.owner,
+                auth: s.auth,
+                tags: s.tags,
+                linkedSkills: s.linkedSkills,
+              })),
+            },
+            null,
+            2
+          )
+        )
+      );
     }
 
     return err(id, -32601, `Unknown tool: ${toolName}`);

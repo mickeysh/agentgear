@@ -1831,7 +1831,7 @@ export function App() {
                         <div className="step-num">1</div>
                         <div className="step-body">
                           <h4 className="step-title">Add the live AgentGear MCP server</h4>
-                          <p className="step-desc">Enables searching, loading, drafting, and promoting skills directly from Claude Code.</p>
+                          <p className="step-desc">Exposes skills (<code className="md-inline-code">search_skills</code>, <code className="md-inline-code">load_skill</code>), plugin bundles (<code className="md-inline-code">list_plugins</code>), MCP catalog (<code className="md-inline-code">list_mcp_servers</code>), and A2A agents (<code className="md-inline-code">list_agents</code>) directly in Claude Code.</p>
                           {renderSnippet('claude-mcp', 'Terminal', `claude mcp add --transport http agentgear ${mcpUrl}`)}
                         </div>
                       </div>
@@ -1839,7 +1839,7 @@ export function App() {
                         <div className="step-num">2</div>
                         <div className="step-body">
                           <h4 className="step-title">Optional: Register the native Plugin Marketplace</h4>
-                          <p className="step-desc">Install any published skill as a local Claude Code plugin with immutable OCI archives.</p>
+                          <p className="step-desc">Install any published skill or multi-skill bundle as a local Claude Code plugin with immutable OCI archives.</p>
                           {renderSnippet(
                             'claude-mkt',
                             'Terminal',
@@ -1849,7 +1849,7 @@ export function App() {
                       </div>
                       <div className="connect-verify">
                         <strong>Verify in Claude Code</strong>
-                        <span>Run <code className="md-inline-code">/mcp</code> to complete OIDC sign-in, then ask: “Search AgentGear skills and load <code className="md-inline-code">{sampleSkill}</code>.”</span>
+                        <span>Run <code className="md-inline-code">/mcp</code> to complete OIDC sign-in, then ask: “List available MCP servers, plugin bundles, and load <code className="md-inline-code">{sampleSkill}</code> from AgentGear.”</span>
                       </div>
                     </div>
                   </section>
@@ -1871,7 +1871,7 @@ export function App() {
                         <div className="step-num">1</div>
                         <div className="step-body">
                           <h4 className="step-title">Add AgentGear to your Cursor MCP config</h4>
-                          <p className="step-desc">Place in <code className="md-inline-code">~/.cursor/mcp.json</code> (global) or <code className="md-inline-code">.cursor/mcp.json</code> (project-local).</p>
+                          <p className="step-desc">Place in <code className="md-inline-code">~/.cursor/mcp.json</code> (global) or <code className="md-inline-code">.cursor/mcp.json</code> (project-local) to access skills, plugin bundles, A2A agents, and the full MCP catalog (<code className="md-inline-code">list_mcp_servers</code>).</p>
                           {renderSnippet('cursor-json', '~/.cursor/mcp.json', cursorConfig)}
                         </div>
                       </div>
@@ -1884,7 +1884,7 @@ export function App() {
                       </div>
                       <div className="connect-verify">
                         <strong>Verify in Cursor</strong>
-                        <span>Ask the agent: “Use AgentGear to search skills and load <code className="md-inline-code">{sampleSkill}</code>.”</span>
+                        <span>Ask the agent: “Use AgentGear to list MCP servers, plugin bundles, and load <code className="md-inline-code">{sampleSkill}</code>.”</span>
                       </div>
                     </div>
                   </section>
@@ -1906,7 +1906,7 @@ export function App() {
                         <div className="step-num">1</div>
                         <div className="step-body">
                           <h4 className="step-title">Add AgentGear to VS Code MCP config</h4>
-                          <p className="step-desc">Save in <code className="md-inline-code">.vscode/mcp.json</code> (workspace) or your user MCP settings.</p>
+                          <p className="step-desc">Save in <code className="md-inline-code">.vscode/mcp.json</code> (workspace) or your user MCP settings to query skills, plugin bundles, A2A agents, and MCP servers (<code className="md-inline-code">list_mcp_servers</code>).</p>
                           {renderSnippet('vscode-json', '.vscode/mcp.json', vscodeConfig)}
                         </div>
                       </div>
@@ -1922,7 +1922,7 @@ export function App() {
                       )}
                       <div className="connect-verify">
                         <strong>Verify in VS Code Chat</strong>
-                        <span>Click <strong>Start</strong> on <code className="md-inline-code">agentgear</code>, complete OIDC sign-in, and ask: “Search AgentGear skills for <code className="md-inline-code">{sampleSkill}</code>.”</span>
+                        <span>Click <strong>Start</strong> on <code className="md-inline-code">agentgear</code>, complete OIDC sign-in, and ask: “List MCP servers and search AgentGear skills for <code className="md-inline-code">{sampleSkill}</code>.”</span>
                       </div>
                     </div>
                   </section>
@@ -1944,6 +1944,7 @@ export function App() {
                         <div className="step-num">1</div>
                         <div className="step-body">
                           <h4 className="step-title">Register via CLI (fastest)</h4>
+                          <p className="step-desc">Connects skills (<code className="md-inline-code">search_skills</code>, <code className="md-inline-code">load_skill</code>), plugin bundles (<code className="md-inline-code">list_plugins</code>), MCP catalog (<code className="md-inline-code">list_mcp_servers</code>), and A2A agents (<code className="md-inline-code">list_agents</code>).</p>
                           {renderSnippet('grok-cli', 'Terminal', `grok mcp add --transport http agentgear ${mcpUrl}`)}
                         </div>
                       </div>
@@ -1956,7 +1957,7 @@ export function App() {
                       </div>
                       <div className="connect-verify">
                         <strong>Verify in Grok Build</strong>
-                        <span>Complete the OIDC browser prompt on first connect, then ask: “Search AgentGear skills and load <code className="md-inline-code">{sampleSkill}</code>.”</span>
+                        <span>Complete the OIDC browser prompt on first connect, then ask: “List MCP servers, plugin bundles, and load <code className="md-inline-code">{sampleSkill}</code> from AgentGear.”</span>
                       </div>
                     </div>
                   </section>

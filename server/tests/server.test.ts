@@ -152,7 +152,7 @@ test('MCP server + Hub service end-to-end: save_skill -> promote_skill -> search
     const toolsResp = (await handleMcpJsonRpc({ id: 2, method: 'tools/list' }, regularUser, hub)) as {
       result: { tools: Array<{ name: string }> };
     };
-    assert.equal(toolsResp.result.tools.length, 8);
+    assert.equal(toolsResp.result.tools.length, 9);
 
     // 2. Regular user saves a multi-file personal draft via MCP
     const saveResp = (await handleMcpJsonRpc(
@@ -318,6 +318,16 @@ test('MCP server + Hub service end-to-end: save_skill -> promote_skill -> search
     const verJson = verRes.json as { server: { name: string; version: string }; _meta: Record<string, { isLatest: boolean }> };
     assert.equal(verJson.server.version, '1.2.3');
     assert.equal(verJson._meta['io.modelcontextprotocol.registry/official'].isLatest, true);
+
+    // 9b. Verify list_mcp_servers tool on /mcp
+    const listMcpResp = (await handleMcpJsonRpc(
+      { id: 10, method: 'tools/call', params: { name: 'list_mcp_servers', arguments: { query: 'k8s' } } },
+      regularUser,
+      hub
+    )) as { result: { content: Array<{ text: string }> } };
+    const listMcpData = JSON.parse(listMcpResp.result.content[0].text);
+    assert.equal(listMcpData.count, 1);
+    assert.equal(listMcpData.servers[0].name, 'com.example/k8s-mcp');
 
     // 10. Verify Swagger UI (/api/v1) and OpenAPI 3.1 spec (/api/v1/openapi.json)
     const specRes = await callHandler('/api/v1/openapi.json');
