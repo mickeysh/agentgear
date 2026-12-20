@@ -24,7 +24,7 @@ Protected by OIDC Bearer JWT (advertised via RFC 9728 `/.well-known/oauth-protec
 | Method & Path | Access | Description |
 |---|---|---|
 | `GET /api/v1` | Public | Interactive Swagger UI for exploring and testing all endpoints |
-| `GET /api/v1/openapi.json` | Public | OpenAPI 3.1.0 JSON specification |
+| `GET /api/v1/openapi.json` | Public | OpenAPI 3.1.0 JSON specification (`48` paths) |
 | `GET /api/v1/info` | Public | Hub metadata, OCI registry, OIDC login status, signing `keyId` |
 | `GET /api/v1/signing-key` | Public | Active Ed25519 public key PEM & `keyId` |
 | `GET /api/v1/catalog` | Public* | List published skills (`?q=`, `?tag=`) |
@@ -35,17 +35,22 @@ Protected by OIDC Bearer JWT (advertised via RFC 9728 `/.well-known/oauth-protec
 | `GET /api/v1/skills/:name/verify` | Public* | Live cryptographic verification of OCI 1.1 Referrer signatures |
 | `GET / POST /api/v1/skills/:name/evals` | Public* / Operator+ | List or attach signed external evaluation attestations |
 | `POST /api/v1/skills/:name/deprecate` | Admin | Deprecate a skill (or `/restore` to un-deprecate) |
+| `GET / PUT /api/v1/skills/:name/visibility` | Auth / Operator+ | Get or toggle `isPublic` visibility (`false` = Admins & Operators only, `true` = everyone) |
 
 ### Plugin Bundles, MCP Catalog, A2A Agents & Graph
 | Method & Path | Access | Description |
 |---|---|---|
 | `GET / POST /api/v1/plugins` | Public* / Operator+ | List or publish signed APS `plugin.v1` multi-skill bundles |
+| `GET / PUT /api/v1/plugins/:name/visibility` | Auth / Operator+ | Get or toggle `isPublic` visibility for a plugin bundle |
 | `GET /api/v1/plugins/:name/verify` | Public* | Live cryptographic verification of a plugin bundle |
 | `GET / POST /api/v1/mcp-catalog` | Public* / Operator+ | List federated + custom MCP servers, or add custom MCP server |
+| `GET / PUT /api/v1/mcp-catalog/:name/visibility` | Auth / Operator+ | Get or toggle `isPublic` visibility for an MCP server |
 | `PUT / DELETE /api/v1/mcp-catalog/:name` | Operator+ / Admin | Save/reset metadata overlay (or `?custom=1` to delete custom MCP) |
 | `GET / POST /api/v1/agents` | Public* / Operator+ | List or register/import A2A `AgentCard` agents |
+| `GET / PUT /api/v1/agents/:id/visibility` | Auth / Operator+ | Get or toggle `isPublic` visibility for a registered agent |
 | `GET /api/v1/agents/:id/agent-card.json` | Public* | Standard A2A `AgentCard` JSON export |
 | `DELETE /api/v1/agents/:id` | Admin | Delete a registered agent |
+| `POST /api/v1/bulk/visibility` | Operator+ | Atomically toggle `isPublic` across multiple `skills`, `plugins`, `mcps`, or `agents` |
 | `GET /api/v1/graph` | Public* | Resolved BOM dependency graph (`nodes[]`, `edges[]`) |
 
 ### Official MCP Registry Marketplace API & Static Icons

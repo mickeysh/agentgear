@@ -26,17 +26,19 @@ Store immutable, cryptographically signed skill and multi-skill plugin packages 
 
 ### Zero-CLI IDE Distribution & Governance (`@agentgear/server`)
 - **Built-in Streamable HTTP MCP Server (`/mcp`):** RFC 9728 OAuth 2.1 Protected Resource Metadata (`/.well-known/oauth-protected-resource`) for **Claude Code, Cursor, VS Code, and Grok Build** exposing `search_skills`, `load_skill`, `read_skill_resource`, `save_skill`, `promote_skill`, `list_plugins`, `verify_skill_signature`, `list_agents`, and `list_mcp_servers`.
-- **Claude Code Native Plugin Marketplace:** Serves `/.claude-plugin/marketplace.json` + on-the-fly `.zip` archives for both individual skills and multi-skill `plugin.v1` bundles.
+- **Claude Code Native Plugin Marketplace:** Serves `/.claude-plugin/marketplace.json` + on-the-fly `.zip` archives for both individual skills and multi-skill `plugin.v1` bundles, automatically bundling `.mcp.json` inside each `.zip` archive for declared MCP servers.
 - **Official MCP Registry Marketplace API & Federation:** Serves the standard Official MCP Registry REST API (`/v0/servers`, `/v0.1/servers`, `/v0.1/servers/:encodedName/versions[/latest]`, `/icons/*`) directly from AgentGear — merging federated upstream servers (`MCP_REGISTRY_URL`), live UI metadata overlays, and hub-registered custom MCP servers so IDEs like VS Code can point `chat.mcp.gallery.serviceUrl` straight at AgentGear.
 - **Pluggable Storage (SQLite WAL or Shared PostgreSQL):** Zero-dependency `node:sqlite` WAL by default, or set `DATABASE_URL` to use PostgreSQL (isolated in schema `agentgear`) so AgentGear and a bundled Official MCP Registry share a single database. Includes [`scripts/migrate-sqlite-to-pg.mjs`](scripts/migrate-sqlite-to-pg.mjs).
 - **A2A `AgentCard` Registry:** Register AI agents manually or 1-click import from `/.well-known/agent-card.json`, link their consumed skills & MCP servers, and serve standard `agent-card.json` exports.
 - **Enterprise Auth, 3-Tier RBAC & Governance:**
   - Generic OIDC JWKS + Authorization Code PKCE browser SSO (`HttpOnly` signed session cookie) + UI-managed SHA-256-hashed scoped service tokens (`X-Act-As`).
   - **3-Tier RBAC (`admin`, `operator`, `viewer`)** with OIDC group mapping and instant per-user role overrides.
+  - **Public vs Internal Visibility & Bulk Actions:** Every skill, plugin bundle, MCP server, and A2A agent defaults to **Internal** (`admin` & `operator` only) and can be toggled **Public** (open to everyone) individually or in bulk (`POST /api/v1/bulk/visibility`), enforced consistently across REST API, Web UI, `/mcp`, Official MCP Registry (`/v0.1/servers`), and Claude Marketplace.
   - **Promotion Approval Workflow**, **Audit Log**, **Skill Usage & Adoption Analytics**, **External Eval Attestations**, and Admin **Skill Deprecation**.
 
 ### Web Console (`@agentgear/web`)
 - **Home KPI Dashboard** (Published Skills, Signed Skills, Plugin Bundles, MCP Servers, Drafts, OCI Registry).
+- **Uniform 2-Part Catalog Tiles & Collapsible Tag Filters:** Clean top-header tiles with hover multi-select checkboxes, sticky **Bulk Action Bar** (Make Public/Internal, Bundle into Plugin, Sign Selected, Admin Deprecate/Delete), and 2-row collapsible **Filter by Tag** bars across Skills, Plugin Bundles, MCP Catalog, and A2A Agents.
 - **Skill Catalog & Inspector:** Highlighted Markdown playbook viewer, revision history & **Diff Compare**, live OCI 1.1 Referrer signature verification, and external eval records.
 - **Plugin Bundles, MCP Catalog & A2A Agents:** Compact tile views with opaque right-hand overlay drawers for inspecting, editing, and creating artifacts.
 - **Interactive Relationship Dependency Graph:** Interactive pan/zoom SVG topology flowing Right → Left (**A2A Agents → Plugin Bundles → Published Skills → MCP Servers**) with **Clustered Overview**, **Expand-on-Click** groups, **Focus / Ego Mode**, **Barycenter Y-ordering**, and strict directed path highlighting.

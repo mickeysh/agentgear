@@ -9,7 +9,7 @@ AgentGear requires **zero custom client CLI** on developer machines. Every suppo
     claude mcp add --transport http agentgear https://<your-agentgear-host>/mcp
     ```
 
-    Optional — register the native Plugin Marketplace to install individual skills or multi-skill `plugin.v1` bundles:
+    Optional — register the native Plugin Marketplace to install individual public skills or multi-skill `plugin.v1` bundles (each `.zip` archive automatically includes `.mcp.json` for declared MCP servers):
     ```bash
     claude plugin marketplace add https://<your-agentgear-host>/marketplace/claude/.claude-plugin/marketplace.json
     claude plugin install <skill-or-bundle>@agentgear
