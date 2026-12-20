@@ -1008,6 +1008,16 @@
 <td>Persistent directory for <code>agentgear.db</code> (SQLite WAL), local store, and auto-generated Ed25519 signing keys</td>
 </tr>
 <tr>
+<td><code>DATABASE_URL</code></td>
+<td>—</td>
+<td>Optional PostgreSQL connection string (<code>postgres://...</code>). When set, AgentGear uses <code>PostgresStorageProvider</code> isolated in schema <code>agentgear</code> (safe to share one DB with Official MCP Registry's <code>public</code> schema). Defaults to SQLite WAL when unset.</td>
+</tr>
+<tr>
+<td><code>ICONS_DIR</code></td>
+<td>—</td>
+<td>Optional directory of static PNG/SVG MCP server icons served at <code>GET /icons/*</code> with <code>Cache-Control: public, max-age=3600</code></td>
+</tr>
+<tr>
 <td><code>OCI_REGISTRY</code></td>
 <td><code>localhost:5000</code></td>
 <td>OCI 1.1 registry hostname (Harbor, GHCR, ACR, ECR, Zot)</td>

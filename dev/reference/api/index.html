@@ -857,6 +857,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#official-mcp-registry-marketplace-api-static-icons" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Official MCP Registry Marketplace API &amp; Static Icons
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#drafts-approvals-analytics-audit-settings" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -953,6 +964,17 @@
     <span class="md-ellipsis">
       
         Plugin Bundles, MCP Catalog, A2A Agents &amp; Graph
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#official-mcp-registry-marketplace-api-static-icons" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Official MCP Registry Marketplace API &amp; Static Icons
       
     </span>
   </a>
@@ -1153,6 +1175,43 @@
 <td><code>GET /api/v1/graph</code></td>
 <td>Public*</td>
 <td>Resolved BOM dependency graph (<code>nodes[]</code>, <code>edges[]</code>)</td>
+</tr>
+</tbody>
+</table>
+<h3 id="official-mcp-registry-marketplace-api-static-icons">Official MCP Registry Marketplace API &amp; Static Icons<a class="headerlink" href="#official-mcp-registry-marketplace-api-static-icons" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Method &amp; Path</th>
+<th>Access</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET /v0/health</code>, <code>GET /v0.1/health</code></td>
+<td>Public</td>
+<td>Official MCP Registry health probe</td>
+</tr>
+<tr>
+<td><code>GET /v0/servers</code>, <code>GET /v0.1/servers</code></td>
+<td>Public</td>
+<td>Merged MCP catalog in Official MCP Registry envelope (<code>?search=</code>, <code>?limit=</code>)</td>
+</tr>
+<tr>
+<td><code>GET /v0.1/servers/:encodedName/versions</code></td>
+<td>Public</td>
+<td>List versions for a <code>%2F</code>-encoded server name (e.g. <code>com.example%2Fk8s-mcp</code>)</td>
+</tr>
+<tr>
+<td><code>GET /v0.1/servers/:encodedName/versions/latest</code></td>
+<td>Public</td>
+<td>Latest Official MCP Registry server envelope (used by VS Code MCP Gallery)</td>
+</tr>
+<tr>
+<td><code>GET /icons/*</code></td>
+<td>Public</td>
+<td>Static PNG/SVG MCP icons served from <code>ICONS_DIR</code></td>
 </tr>
 </tbody>
 </table>

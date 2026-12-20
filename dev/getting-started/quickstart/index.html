@@ -986,18 +986,48 @@
 </code></pre></div>
 <hr />
 <h2 id="option-3-kubernetes-helm">Option 3: Kubernetes / Helm<a class="headerlink" href="#option-3-kubernetes-helm" title="Permanent link">&para;</a></h2>
-<p>Deploy the included Helm chart under <code>deploy/helm/agentgear</code>:</p>
+<p>Deploy the unified Helm chart under <code>deploy/helm/agentgear</code>. Choose your Official MCP Registry integration mode via <code>mcpRegistry.mode</code>:</p>
+<ul>
+<li><code>none</code> <em>(default)</em> — standalone AgentGear with SQLite (or Postgres if <code>postgres.enabled=true</code>).</li>
+<li><code>external</code> — federate an existing Official MCP Registry at <code>mcpRegistry.externalUrl</code>.</li>
+<li><code>bundled</code> — deploy AgentGear + Official MCP Registry + a single shared PostgreSQL database (<code>public</code> schema for MCP Registry, <code>agentgear</code> schema for AgentGear).</li>
+</ul>
+<div class="tabbed-set tabbed-alternate" data-tabs="1:2"><input checked="checked" id="__tabbed_1_1" name="__tabbed_1" type="radio" /><input id="__tabbed_1_2" name="__tabbed_1" type="radio" /><div class="tabbed-labels"><label for="__tabbed_1_1">Standalone / External Registry</label><label for="__tabbed_1_2">Unified Bundled Registry + Shared Postgres</label></div>
+<div class="tabbed-content">
+<div class="tabbed-block">
 <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>helm<span class="w"> </span>install<span class="w"> </span>agentgear<span class="w"> </span>deploy/helm/agentgear<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">  </span>--namespace<span class="w"> </span>agentgear<span class="w"> </span>--create-namespace<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">  </span>--set<span class="w"> </span>image.repository<span class="o">=</span>ghcr.io/mickeysh/agentgear<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">  </span>--set<span class="w"> </span>image.tag<span class="o">=</span><span class="m">0</span>.2.0<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">  </span>--set<span class="w"> </span>env.PUBLIC_URL<span class="o">=</span>https://agentgear.example.com<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="w">  </span>--set<span class="w"> </span>env.OCI_REGISTRY<span class="o">=</span>harbor.example.com<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="w">  </span>--set<span class="w"> </span>env.OCI_REPO_PREFIX<span class="o">=</span>skills<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="w">  </span>--set<span class="w"> </span>env.AUTH_MODE<span class="o">=</span>oidc<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="w">  </span>--set<span class="w"> </span>env.OIDC_ISSUER<span class="o">=</span>https://idp.example.com/realms/main<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="w">  </span>--set<span class="w"> </span>env.OIDC_CLIENT_ID<span class="o">=</span>agentgear
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">  </span>--set<span class="w"> </span>config.publicUrl<span class="o">=</span>https://agentgear.example.com<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">  </span>--set<span class="w"> </span>config.ociRegistry<span class="o">=</span>harbor.example.com<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">  </span>--set<span class="w"> </span>config.ociRepoPrefix<span class="o">=</span>skills<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="w">  </span>--set<span class="w"> </span>config.authMode<span class="o">=</span>oidc<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="w">  </span>--set<span class="w"> </span>config.oidcIssuer<span class="o">=</span>https://idp.example.com/realms/main<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="w">  </span>--set<span class="w"> </span>mcpRegistry.mode<span class="o">=</span>external<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="w">  </span>--set<span class="w"> </span>mcpRegistry.externalUrl<span class="o">=</span>https://registry.example.com
 </code></pre></div>
+</div>
+<div class="tabbed-block">
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>helm<span class="w"> </span>install<span class="w"> </span>agentgear<span class="w"> </span>deploy/helm/agentgear<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="w">  </span>--namespace<span class="w"> </span>agentgear<span class="w"> </span>--create-namespace<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="w">  </span>--set<span class="w"> </span>config.publicUrl<span class="o">=</span>https://agentgear.example.com<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="w">  </span>--set<span class="w"> </span>config.ociRegistry<span class="o">=</span>harbor.example.com<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="w">  </span>--set<span class="w"> </span>config.ociRepoPrefix<span class="o">=</span>skills<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="w">  </span>--set<span class="w"> </span>config.authMode<span class="o">=</span>oidc<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="w">  </span>--set<span class="w"> </span>config.oidcIssuer<span class="o">=</span>https://idp.example.com/realms/main<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="w">  </span>--set<span class="w"> </span>mcpRegistry.mode<span class="o">=</span>bundled<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a><span class="w">  </span>--set<span class="w"> </span>mcpRegistry.bundled.seedConfigMap<span class="o">=</span>mcp-registry-seed<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a><span class="w">  </span>--set<span class="w"> </span>config.iconsConfigMap<span class="o">=</span>agentgear-icons<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a><span class="w">  </span>--set<span class="w"> </span><span class="nv">existingSecret</span><span class="o">=</span>agentgear-secrets
+</code></pre></div>
+</div>
+</div>
+</div>
+<div class="admonition tip">
+<p class="admonition-title">Migrating SQLite → PostgreSQL</p>
+<p>If you previously ran AgentGear with SQLite and later switch to <code>DATABASE_URL</code>, run the idempotent migration script to copy all 12 tables with zero data loss:
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="nv">SQLITE_PATH</span><span class="o">=</span>/data/agentgear.db<span class="w"> </span><span class="nv">DATABASE_URL</span><span class="o">=</span>postgres://...<span class="w"> </span>node<span class="w"> </span>scripts/migrate-sqlite-to-pg.mjs
+</code></pre></div></p>
+</div>
 <div class="admonition tip">
 <p class="admonition-title">Internal CA Certificates</p>
 <p>If your OCI registry uses a private CA, mount the CA certificate and set <code>NODE_EXTRA_CA_CERTS=/etc/ca/ca.crt</code> on the AgentGear pod.</p>
@@ -1005,9 +1035,9 @@
 <hr />
 <h2 id="bulk-publish-existing-skills">Bulk-Publish Existing Skills<a class="headerlink" href="#bulk-publish-existing-skills" title="Permanent link">&para;</a></h2>
 <p>Import a directory of <code>SKILL.md</code> folders into your OCI registry using the bundled helper script:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="nv">AGENTGEAR_URL</span><span class="o">=</span>https://agentgear.example.com<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="nv">AGENTGEAR_TOKEN</span><span class="o">=</span>&lt;service-token&gt;<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>node<span class="w"> </span>scripts/publish-dir.mjs<span class="w"> </span>./my-skills<span class="w"> </span><span class="m">1</span>.0.0
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="nv">AGENTGEAR_URL</span><span class="o">=</span>https://agentgear.example.com<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="nv">AGENTGEAR_TOKEN</span><span class="o">=</span>&lt;service-token&gt;<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>node<span class="w"> </span>scripts/publish-dir.mjs<span class="w"> </span>./my-skills<span class="w"> </span><span class="m">1</span>.0.0
 </code></pre></div>
 
 
