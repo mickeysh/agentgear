@@ -1,5 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  createHubClient,
+  type CallerMe,
+  type CatalogSkill,
+  type DraftSkill,
+  type HubInfo,
+  type McpCatalogServer,
+  type PluginBundle,
+  type SignatureVerifyReport,
+  type SkillVersion,
+} from './api/client';
+import {
   AgentsView,
   DependencyGraphView,
   SkillEvalsSection,
@@ -22,114 +33,22 @@ import { BulkActionBar } from './BulkActionBar';
 import { SkillDiff } from './SkillDiff';
 import { SkillMarkdown } from './SkillMarkdown';
 import { TagFilterBar } from './TagFilterBar';
-
-interface CatalogSkill {
-  name: string;
-  latestVersion: string;
-  digest: string;
-  ociRef: string;
-  title: string;
-  description: string;
-  license?: string;
-  tags: string[];
-  mcpServers: string[];
-  origin: 'git' | 'runtime';
-  publishedBy: string;
-  publishedAt: string;
-  versionCount: number;
-  signatureDigest?: string;
-  signedBy?: string;
-  signedAt?: string;
-  isPublic?: boolean;
-}
-
-interface PluginBundle {
-  name: string;
-  version: string;
-  digest: string;
-  ociRef: string;
-  title: string;
-  description: string;
-  skills: string[];
-  mcpServers: string[];
-  tags: string[];
-  publishedBy: string;
-  publishedAt: string;
-  signatureDigest?: string;
-  signedBy?: string;
-  signedAt?: string;
-  isPublic?: boolean;
-}
-
-interface SignatureVerifyReport {
-  subjectDigest: string;
-  verified: boolean;
-  referrerCount: number;
-  signatures: Array<{
-    verified: boolean;
-    signer?: string;
-    keyId?: string;
-    approvedAt?: string;
-    reason?: string;
-    referrerDigest: string;
-  }>;
-}
-
-interface SkillVersion {
-  version: string;
-  digest: string;
-  ociRef: string;
-  publishedBy: string;
-  publishedAt: string;
-  origin: 'git' | 'runtime';
-}
-
-interface McpCatalogServer {
-  name: string;
-  title: string;
-  description: string;
-  version: string;
-  websiteUrl?: string;
-  iconUrl?: string;
-  remoteUrl?: string;
-  transport?: string;
-  category?: string;
-  owner?: string;
-  auth?: string;
-  gateway?: string;
-  tags: string[];
-  toolCategories: string[];
-  notes?: string;
-  hasOverride: boolean;
-  isCustom?: boolean;
-  linkedSkills: string[];
-  isPublic?: boolean;
-}
-
-interface DraftSkill {
-  name: string;
-  title: string;
-  description: string;
-  tags: string[];
-  mcpServers: string[];
-  revision: number;
-  updatedAt: string;
-  files: Array<{ path: string; content: string }>;
-}
-
-interface HubInfo {
-  service: string;
-  version: string;
-  publicUrl: string;
-  ociRegistry: string;
-  ociRepoPrefix: string;
-  authMode: 'oidc' | 'dev';
-  oidcIssuer: string | null;
-  oidcLoginEnabled: boolean;
-  marketplaceName: string;
-  mcpRegistryUrl: string | null;
-  signingKeyId?: string;
-}
+import { ConnectView } from './views/ConnectView';
+import {
+  ActivityIcon,
+  AgentsIcon,
+  ApprovalsIcon,
+  ConnectIcon,
+  DraftsIcon,
+  GraphIcon,
+  HomeIcon,
+  LogoutIcon,
+  McpIcon,
+  PluginsIcon,
+  SettingsIcon,
+  SidebarToggleIcon,
+  SkillsIcon,
+} from './views/NavIcons';
 
 const TEMPLATE_SKILL = `---
 name: my-new-skill
@@ -146,85 +65,6 @@ metadata:
 2. Verify results and summarize concisely.
 `;
 
-/* Crisp monochrome silhouette icons */
-const HomeIcon = () => (
-  <svg className="nav-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-    <path d="M12 3.172 3 10.5V20a1 1 0 0 0 1 1h5.5v-6.5h5V21H20a1 1 0 0 0 1-1v-9.5l-9-7.328Z" />
-  </svg>
-);
-
-const SkillsIcon = () => (
-  <svg className="nav-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-    <path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6.5A2.5 2.5 0 0 1 4 17.5v-13Zm2.5-.5a.5.5 0 0 0-.5.5V16h12V4H6.5Zm-.5 13.5a.5.5 0 0 0 .5.5H18v-1H6.5a.5.5 0 0 0-.5.5Z" />
-  </svg>
-);
-
-const DraftsIcon = () => (
-  <svg className="nav-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-    <path d="M16.862 3.487a2.25 2.25 0 0 1 3.182 3.182l-10.9 10.9a2 2 0 0 1-.89.51l-3.71.93a.75.75 0 0 1-.91-.91l.93-3.71a2 2 0 0 1 .51-.89l10.9-10.9Z" />
-  </svg>
-);
-
-const McpIcon = () => (
-  <svg className="nav-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-    <path d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5Zm3 1.5a1 1 0 1 0 0 2 1 1 0 0 0 0-2ZM4 14a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3Zm3 1.5a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z" />
-  </svg>
-);
-
-const ConnectIcon = () => (
-  <svg className="nav-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-    <path d="M9.5 6a1 1 0 0 1 1 1v2.5h3V7a1 1 0 1 1 2 0v2.5h1.5a1 1 0 0 1 1 1v2a5.5 5.5 0 0 1-4.5 5.41V21a1 1 0 1 1-2 0v-3.09A5.5 5.5 0 0 1 6 12.5v-2a1 1 0 0 1 1-1h1.5V7a1 1 0 0 1 1-1Z" />
-  </svg>
-);
-
-const PluginsIcon = () => (
-  <svg className="nav-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-    <path d="M12.75 2.43a1.5 1.5 0 0 0-1.5 0l-7 4.04A1.5 1.5 0 0 0 3.5 7.77v8.46a1.5 1.5 0 0 0 .75 1.3l7 4.04a1.5 1.5 0 0 0 1.5 0l7-4.04a1.5 1.5 0 0 0 .75-1.3V7.77a1.5 1.5 0 0 0-.75-1.3l-7-4.04ZM12 4.3l5.5 3.18L12 10.65 6.5 7.48 12 4.3Zm-6.5 5.1 5.5 3.18v6.35l-5.5-3.18V9.4Zm7.5 9.53v-6.35l5.5-3.18v6.35L13 18.93Z" />
-  </svg>
-);
-
-const AgentsIcon = () => (
-  <svg className="nav-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-    <path d="M12 2a2 2 0 0 1 2 2v1h3a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3h3V4a2 2 0 0 1 2-2ZM9 11a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Zm6 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Zm-5 5.5v1.5h4v-1.5h-4Z" />
-  </svg>
-);
-
-const GraphIcon = () => (
-  <svg className="nav-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-    <path d="M6 3a3 3 0 1 0 2.83 4H15.17A3 3 0 1 0 18 5a2.99 2.99 0 0 0-2.83 2H8.83A3 3 0 0 0 6 3Zm0 12a3 3 0 1 0 2.83 4h6.34a3 3 0 1 0 0-2H8.83A3 3 0 0 0 6 15Zm12-6a3 3 0 0 0-2.83 2H8.83a3 3 0 0 0 0 2h6.34A3 3 0 1 0 18 9Z" />
-  </svg>
-);
-
-const ApprovalsIcon = () => (
-  <svg className="nav-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-    <path d="M9 12.75 6.75 10.5l-1.5 1.5L9 15.75l9.75-9.75-1.5-1.5L9 12.75ZM4 3a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1v-8h-2v7H5V5h10V3H4Z" />
-  </svg>
-);
-
-const ActivityIcon = () => (
-  <svg className="nav-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-    <path d="M3 13h3.3l2.2-6.6a1 1 0 0 1 1.9.04L13.1 15l1.6-3.8a1 1 0 0 1 .92-.6H21v2h-4.7l-2.3 5.4a1 1 0 0 1-1.88-.08L9.4 9.3l-1.5 4.4A1 1 0 0 1 6.95 14H3v-1Z" />
-  </svg>
-);
-
-const SettingsIcon = () => (
-  <svg className="nav-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-    <path d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.1 7.1 0 0 0-1.62-.94l-.36-2.54A.5.5 0 0 0 13.9 2h-3.8a.5.5 0 0 0-.49.42l-.36 2.54c-.58.23-1.12.55-1.62.94l-2.39-.96a.5.5 0 0 0-.6.22L2.72 8.48a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32a.5.5 0 0 0 .6.22l2.39-.96c.5.39 1.04.71 1.62.94l.36 2.54a.5.5 0 0 0 .49.42h3.8a.5.5 0 0 0 .49-.42l.36-2.54c.58-.23 1.12-.55 1.62-.94l2.39.96a.5.5 0 0 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58ZM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7Z" />
-  </svg>
-);
-
-const LogoutIcon = () => (
-  <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-    <path d="M5 3a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h7v-2H5V5h7V3H5Zm11.293 4.293-1.414 1.414L17.172 11H9v2h8.172l-2.293 2.293 1.414 1.414L21 12l-4.707-4.707Z" />
-  </svg>
-);
-
-const SidebarToggleIcon = () => (
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-    <path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5Zm6 0H5v14h4V5Zm2 0v14h8V5h-8Z" />
-  </svg>
-);
-
 export function App() {
   const [nav, setNav] = useState<'home' | 'catalog' | 'plugins' | 'agents' | 'graph' | 'mcp' | 'drafts' | 'approvals' | 'activity' | 'settings' | 'connect'>('home');
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => localStorage.getItem('ag_nav_collapsed') === '1');
@@ -232,8 +72,11 @@ export function App() {
     localStorage.getItem('ag_theme') === 'light' ? 'light' : 'dark'
   );
   const [info, setInfo] = useState<HubInfo | null>(null);
-  const [me, setMe] = useState<{ username: string; role: CallerRole; isAdmin: boolean; canPublish: boolean } | null>(null);
+  const [me, setMe] = useState<CallerMe | null>(null);
   const [bearerToken, setBearerToken] = useState<string>(() => localStorage.getItem('ag_token') || '');
+  const tokenRef = useRef(bearerToken);
+  tokenRef.current = bearerToken;
+  const client = useMemo(() => createHubClient(() => tokenRef.current), []);
 
   // Per-page search & filter states
   const [skillQuery, setSkillQuery] = useState('');
@@ -324,7 +167,6 @@ export function App() {
 
   const [skillMd, setSkillMd] = useState(TEMPLATE_SKILL);
   const [mcpServersText, setMcpServersText] = useState('');
-  const [connectTab, setConnectTab] = useState<'claude' | 'cursor' | 'vscode' | 'grok' | 'registry' | 'oci'>('claude');
   const [status, setStatus] = useState<{ kind: 'ok' | 'err' | 'warn'; text: string } | null>(null);
   const [copiedKey, setCopiedKey] = useState<string>('');
   const skillSearchRef = useRef<HTMLInputElement | null>(null);
@@ -358,25 +200,90 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [nav]);
 
-  const authHeaders = (token = bearerToken): Record<string, string> =>
-    token ? { Authorization: `Bearer ${token}` } : {};
+  // Targeted resource refresh helpers (avoids 12-request blasts on every mutation)
+  const refreshSkills = async () => {
+    const [catRes, grRes, auditRes] = await Promise.all([
+      client.listCatalog(),
+      client.getGraph(),
+      client.listAuditLogs(),
+    ]);
+    setCatalog(catRes.skills || []);
+    if (grRes) setDepGraph(grRes);
+    setAuditLogs(auditRes.logs || []);
+  };
+
+  const refreshPlugins = async () => {
+    const [plugRes, grRes, auditRes] = await Promise.all([
+      client.listPlugins(),
+      client.getGraph(),
+      client.listAuditLogs(),
+    ]);
+    setPlugins(plugRes.plugins || []);
+    if (grRes) setDepGraph(grRes);
+    setAuditLogs(auditRes.logs || []);
+  };
+
+  const refreshMcp = async () => {
+    const [mcpRes, grRes, auditRes] = await Promise.all([
+      client.listMcpCatalog(),
+      client.getGraph(),
+      client.listAuditLogs(),
+    ]);
+    setMcpCatalog(mcpRes.servers || []);
+    if (grRes) setDepGraph(grRes);
+    setAuditLogs(auditRes.logs || []);
+  };
+
+  const refreshAgents = async () => {
+    const [agRes, grRes, auditRes] = await Promise.all([
+      client.listAgents(),
+      client.getGraph(),
+      client.listAuditLogs(),
+    ]);
+    setAgents(agRes.agents || []);
+    if (grRes) setDepGraph(grRes);
+    setAuditLogs(auditRes.logs || []);
+  };
+
+  const refreshDraftsAndPromos = async () => {
+    const [draftRes, promoRes, catRes, auditRes] = await Promise.all([
+      client.listDrafts(),
+      client.listPromotions(),
+      client.listCatalog(),
+      client.listAuditLogs(),
+    ]);
+    setDrafts(draftRes.drafts || []);
+    setPromotions(promoRes.requests || []);
+    setCatalog(catRes.skills || []);
+    setAuditLogs(auditRes.logs || []);
+  };
+
+  const refreshSettings = async () => {
+    const [setRes, infoRes, auditRes] = await Promise.all([
+      client.getSettings(),
+      client.getInfo(),
+      client.listAuditLogs(),
+    ]);
+    if (setRes) setSettingsPayload(setRes);
+    if (infoRes) setInfo(infoRes);
+    setAuditLogs(auditRes.logs || []);
+  };
 
   const refresh = async (token = bearerToken) => {
     try {
-      const hdrs = authHeaders(token);
       const [infoRes, catRes, plugRes, mcpRes, meRes, draftRes, anaRes, auditRes, promoRes, setRes, agRes, grRes] = await Promise.all([
-        fetch('/api/v1/info').then((r) => (r.ok ? r.json() : null)),
-        fetch('/api/v1/catalog', { headers: hdrs }).then((r) => (r.ok ? r.json() : { skills: [] })),
-        fetch('/api/v1/plugins', { headers: hdrs }).then((r) => (r.ok ? r.json() : { plugins: [] })),
-        fetch('/api/v1/mcp-catalog', { headers: hdrs }).then((r) => (r.ok ? r.json() : { servers: [] })),
-        fetch('/api/v1/me', { headers: hdrs }).then((r) => (r.ok ? r.json() : null)),
-        fetch('/api/v1/drafts', { headers: hdrs }).then((r) => (r.ok ? r.json() : { drafts: [] })),
-        fetch('/api/v1/analytics', { headers: hdrs }).then((r) => (r.ok ? r.json() : null)),
-        fetch('/api/v1/audit?limit=100', { headers: hdrs }).then((r) => (r.ok ? r.json() : { logs: [] })),
-        fetch('/api/v1/promotions', { headers: hdrs }).then((r) => (r.ok ? r.json() : { requests: [] })),
-        fetch('/api/v1/settings', { headers: hdrs }).then((r) => (r.ok ? r.json() : null)),
-        fetch('/api/v1/agents', { headers: hdrs }).then((r) => (r.ok ? r.json() : { agents: [] })),
-        fetch('/api/v1/graph', { headers: hdrs }).then((r) => (r.ok ? r.json() : null)),
+        client.getInfo(token),
+        client.listCatalog(token),
+        client.listPlugins(token),
+        client.listMcpCatalog(token),
+        client.getMe(token),
+        client.listDrafts(token),
+        client.getAnalytics(token),
+        client.listAuditLogs(token),
+        client.listPromotions(token),
+        client.getSettings(token),
+        client.listAgents(token),
+        client.getGraph(token),
       ]);
       if (infoRes) setInfo(infoRes);
       setCatalog(catRes.skills || []);
@@ -412,11 +319,10 @@ export function App() {
     setDiffBaseContent('');
     setDiffTargetContent('');
     try {
-      const hdrs = authHeaders();
       const [fileRes, verRes, evalRes] = await Promise.all([
-        fetch(`/api/v1/skills/${encodeURIComponent(skill.name)}/files/SKILL.md`, { headers: hdrs }).then((r) => (r.ok ? r.json() : null)),
-        fetch(`/api/v1/skills/${encodeURIComponent(skill.name)}/versions`, { headers: hdrs }).then((r) => (r.ok ? r.json() : null)),
-        fetch(`/api/v1/skills/${encodeURIComponent(skill.name)}/evals`, { headers: hdrs }).then((r) => (r.ok ? r.json() : { evals: [] })),
+        client.readSkillFile(skill.name, 'SKILL.md'),
+        client.listSkillVersions(skill.name),
+        client.listSkillEvals(skill.name),
       ]);
       setSelectedMd(fileRes?.content || '(Unable to load SKILL.md)');
       setSelectedFiles(fileRes?.files || ['SKILL.md']);
@@ -433,12 +339,8 @@ export function App() {
     setLoadingDiff(true);
     try {
       const [bRes, tRes] = await Promise.all([
-        fetch(`/api/v1/skills/${encodeURIComponent(skillName)}/files/SKILL.md?version=${encodeURIComponent(baseVer)}`).then((r) =>
-          r.ok ? r.json() : null
-        ),
-        fetch(`/api/v1/skills/${encodeURIComponent(skillName)}/files/SKILL.md?version=${encodeURIComponent(targetVer)}`).then((r) =>
-          r.ok ? r.json() : null
-        ),
+        client.readSkillFile(skillName, 'SKILL.md', baseVer),
+        client.readSkillFile(skillName, 'SKILL.md', targetVer),
       ]);
       setDiffBaseContent(bRes?.content || '');
       setDiffTargetContent(tRes?.content || '');
@@ -451,13 +353,10 @@ export function App() {
     setVerifyingSig(true);
     setSigReport(null);
     try {
-      const res = await fetch(`/api/v1/skills/${encodeURIComponent(skillName)}/verify`);
-      const data = await res.json();
-      if (!res.ok) {
-        setStatus({ kind: 'err', text: data.error || 'Signature verification failed' });
-        return;
-      }
+      const data = await client.verifySkill(skillName);
       setSigReport(data);
+    } catch (err) {
+      setStatus({ kind: 'err', text: (err as Error).message || 'Signature verification failed' });
     } finally {
       setVerifyingSig(false);
     }
@@ -467,18 +366,9 @@ export function App() {
     setSigningSkill(true);
     setStatus(null);
     try {
-      const res = await fetch(`/api/v1/skills/${encodeURIComponent(skill.name)}/sign`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
-        body: JSON.stringify({ version: skill.latestVersion }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setStatus({ kind: 'err', text: data.error || 'Signing failed (sign in as publisher)' });
-        return;
-      }
+      const data = await client.signSkill(skill.name, skill.latestVersion);
       setStatus({ kind: 'ok', text: `Signed ${skill.name}:${skill.latestVersion} via OCI 1.1 Referrer` });
-      await refresh();
+      await refreshSkills();
       setSelected({
         ...skill,
         signatureDigest: data.signatureDigest,
@@ -486,6 +376,8 @@ export function App() {
         signedAt: data.signedAt,
       });
       await verifySkillSignature(skill.name);
+    } catch (err) {
+      setStatus({ kind: 'err', text: (err as Error).message || 'Signing failed (sign in as publisher)' });
     } finally {
       setSigningSkill(false);
     }
@@ -499,22 +391,13 @@ export function App() {
     setPublishingPlugin(true);
     setStatus(null);
     try {
-      const res = await fetch('/api/v1/plugins', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
-        body: JSON.stringify({
-          name: pluginName.trim().toLowerCase(),
-          title: pluginTitle.trim() || pluginName.trim(),
-          description: pluginDesc.trim(),
-          skills: pluginSkills,
-          isPublic: pluginIsPublic,
-        }),
+      const data = await client.publishPlugin({
+        name: pluginName.trim().toLowerCase(),
+        title: pluginTitle.trim() || pluginName.trim(),
+        description: pluginDesc.trim(),
+        skills: pluginSkills,
+        isPublic: pluginIsPublic,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setStatus({ kind: 'err', text: data.error || 'Failed to publish plugin bundle' });
-        return;
-      }
       setStatus({
         kind: 'ok',
         text: `Published & signed APS plugin.v1 bundle ${data.plugin.name}:${data.plugin.version}`,
@@ -525,7 +408,9 @@ export function App() {
       setPluginSkills([]);
       setPluginIsPublic(false);
       setShowPluginBuilder(false);
-      await refresh();
+      await refreshPlugins();
+    } catch (err) {
+      setStatus({ kind: 'err', text: (err as Error).message || 'Failed to publish plugin bundle' });
     } finally {
       setPublishingPlugin(false);
     }
@@ -538,34 +423,21 @@ export function App() {
   ) => {
     setSavingVisibility(true);
     setStatus(null);
-    const endpoint =
-      kind === 'skill'
-        ? `/api/v1/skills/${encodeURIComponent(id)}/visibility`
-        : kind === 'plugin'
-          ? `/api/v1/plugins/${encodeURIComponent(id)}/visibility`
-          : kind === 'mcp'
-            ? `/api/v1/mcp-catalog/${encodeURIComponent(id)}/visibility`
-            : `/api/v1/agents/${encodeURIComponent(id)}/visibility`;
     try {
-      const res = await fetch(endpoint, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
-        body: JSON.stringify({ isPublic: nextPublic }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setStatus({ kind: 'err', text: data.error || 'Failed to update visibility' });
-        return;
-      }
+      const data = await client.setVisibility(kind, id, nextPublic);
       const saved = Boolean(data.isPublic);
       if (kind === 'skill') {
         setSelected((prev) => (prev && prev.name === id ? { ...prev, isPublic: saved } : prev));
+        await refreshSkills();
       } else if (kind === 'plugin') {
         setSelectedPlugin((prev) => (prev && prev.name === id ? { ...prev, isPublic: saved } : prev));
+        await refreshPlugins();
       } else if (kind === 'mcp') {
         setSelectedMcp((prev) => (prev && prev.name === id ? { ...prev, isPublic: saved } : prev));
+        await refreshMcp();
       } else {
         setSelectedAgent((prev) => (prev && prev.id === id ? { ...prev, isPublic: saved } : prev));
+        await refreshAgents();
       }
       setStatus({
         kind: 'ok',
@@ -573,7 +445,8 @@ export function App() {
           ? `Made ${kind} "${id}" Public (visible to everyone)`
           : `Made ${kind} "${id}" Internal (Admins & Operators only)`,
       });
-      await refresh();
+    } catch (err) {
+      setStatus({ kind: 'err', text: (err as Error).message || 'Failed to update visibility' });
     } finally {
       setSavingVisibility(false);
     }
@@ -593,22 +466,18 @@ export function App() {
     setBulkBusy(true);
     setStatus(null);
     try {
-      const res = await fetch('/api/v1/bulk/visibility', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
-        body: JSON.stringify({ kind, ids, isPublic }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setStatus({ kind: 'err', text: data.error || 'Bulk visibility update failed' });
-        return;
-      }
+      const data = await client.bulkVisibility(kind, ids, isPublic);
       setStatus({
         kind: 'ok',
         text: `Updated ${data.updated} ${kind} to ${isPublic ? 'Public (everyone)' : 'Internal (Admins & Operators only)'}`,
       });
       clearFn();
-      await refresh();
+      if (kind === 'skills') await refreshSkills();
+      else if (kind === 'plugins') await refreshPlugins();
+      else if (kind === 'mcps') await refreshMcp();
+      else await refreshAgents();
+    } catch (err) {
+      setStatus({ kind: 'err', text: (err as Error).message || 'Bulk visibility update failed' });
     } finally {
       setBulkBusy(false);
     }
@@ -625,16 +494,16 @@ export function App() {
     try {
       let signed = 0;
       for (const s of unsigned) {
-        const res = await fetch(`/api/v1/skills/${encodeURIComponent(s.name)}/sign`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...authHeaders() },
-          body: JSON.stringify({ version: s.latestVersion }),
-        });
-        if (res.ok) signed++;
+        try {
+          await client.signSkill(s.name, s.latestVersion);
+          signed++;
+        } catch {
+          // continue signing remaining skills
+        }
       }
       setStatus({ kind: 'ok', text: `Signed ${signed} of ${unsigned.length} unsigned skill(s).` });
       setSelectedSkillIds([]);
-      await refresh();
+      await refreshSkills();
     } finally {
       setBulkBusy(false);
     }
@@ -648,16 +517,16 @@ export function App() {
     try {
       let okCount = 0;
       for (const name of ids) {
-        const res = await fetch(`/api/v1/skills/${encodeURIComponent(name)}/deprecate`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...authHeaders() },
-          body: JSON.stringify({ reason: 'Bulk deprecated via UI' }),
-        });
-        if (res.ok) okCount++;
+        try {
+          await client.deprecateSkill(name, 'Bulk deprecated via UI');
+          okCount++;
+        } catch {
+          // continue
+        }
       }
       setStatus({ kind: 'ok', text: `Deprecated ${okCount} skill(s).` });
       setSelectedSkillIds([]);
-      await refresh();
+      await refreshSkills();
     } finally {
       setBulkBusy(false);
     }
@@ -671,27 +540,27 @@ export function App() {
     try {
       let okCount = 0;
       for (const id of ids) {
-        const res = await fetch(`/api/v1/agents/${encodeURIComponent(id)}`, {
-          method: 'DELETE',
-          headers: authHeaders(),
-        });
-        if (res.ok) okCount++;
+        try {
+          await client.deleteAgent(id);
+          okCount++;
+        } catch {
+          // continue
+        }
       }
       setStatus({ kind: 'ok', text: `Deleted ${okCount} agent(s).` });
       setSelectedAgentIds([]);
-      await refresh();
+      await refreshAgents();
     } finally {
       setBulkBusy(false);
     }
   };
 
   const verifyPluginSignature = async (name: string) => {
-    const res = await fetch(`/api/v1/plugins/${encodeURIComponent(name)}/verify`);
-    const data = await res.json();
-    if (res.ok) {
+    try {
+      const data = await client.verifyPlugin(name);
       setPluginVerifyMap((prev) => ({ ...prev, [name]: data }));
-    } else {
-      setStatus({ kind: 'err', text: data.error || 'Plugin signature verification failed' });
+    } catch (err) {
+      setStatus({ kind: 'err', text: (err as Error).message || 'Plugin signature verification failed' });
     }
   };
 
@@ -712,25 +581,16 @@ export function App() {
     setStatus(null);
     try {
       const tags = mcpEditTags.split(',').map((t) => t.trim()).filter(Boolean);
-      const res = await fetch(`/api/v1/mcp-catalog/${encodeURIComponent(selectedMcp.name)}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
-        body: JSON.stringify({
-          title: mcpEditTitle,
-          description: mcpEditDesc,
-          category: mcpEditCategory,
-          owner: mcpEditOwner,
-          tags,
-          notes: mcpEditNotes,
-        }),
+      await client.saveMcpOverride(selectedMcp.name, {
+        title: mcpEditTitle,
+        description: mcpEditDesc,
+        category: mcpEditCategory,
+        owner: mcpEditOwner,
+        tags,
+        notes: mcpEditNotes,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setStatus({ kind: 'err', text: data.error || 'Failed to save MCP metadata (Sign in with SSO first)' });
-        return;
-      }
       setStatus({ kind: 'ok', text: `Saved metadata override for ${selectedMcp.name}` });
-      await refresh();
+      await refreshMcp();
       setSelectedMcp({
         ...selectedMcp,
         title: mcpEditTitle,
@@ -741,6 +601,8 @@ export function App() {
         notes: mcpEditNotes,
         hasOverride: true,
       });
+    } catch (err) {
+      setStatus({ kind: 'err', text: (err as Error).message || 'Failed to save MCP metadata (Sign in with SSO first)' });
     } finally {
       setSavingMcp(false);
     }
@@ -749,18 +611,14 @@ export function App() {
   const resetMcpOverride = async () => {
     if (!selectedMcp) return;
     setStatus(null);
-    const res = await fetch(`/api/v1/mcp-catalog/${encodeURIComponent(selectedMcp.name)}`, {
-      method: 'DELETE',
-      headers: authHeaders(),
-    });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      setStatus({ kind: 'err', text: data.error || 'Reset failed' });
-      return;
+    try {
+      await client.resetMcpOverride(selectedMcp.name);
+      setStatus({ kind: 'ok', text: `Reset ${selectedMcp.name} to Official MCP Registry defaults` });
+      setSelectedMcp(null);
+      await refreshMcp();
+    } catch (err) {
+      setStatus({ kind: 'err', text: (err as Error).message || 'Reset failed' });
     }
-    setStatus({ kind: 'ok', text: `Reset ${selectedMcp.name} to Official MCP Registry defaults` });
-    setSelectedMcp(null);
-    await refresh();
   };
 
   const allMcpServers = useMemo(() => {
@@ -854,172 +712,125 @@ export function App() {
 
   const saveDraft = async () => {
     setStatus(null);
-    const mcpServers = mcpServersText.split(',').map((s) => s.trim()).filter(Boolean);
-    const res = await fetch('/api/v1/drafts', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', ...authHeaders() },
-      body: JSON.stringify({ files: [{ path: 'SKILL.md', content: skillMd }], mcpServers }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setStatus({ kind: 'err', text: data.error || 'Failed to save draft (Sign in with SSO first)' });
-      return;
+    try {
+      const mcpServers = mcpServersText.split(',').map((s) => s.trim()).filter(Boolean);
+      const data = await client.saveDraft(skillMd, mcpServers);
+      setStatus({ kind: 'ok', text: `Saved draft "${data.draft.name}" (rev ${data.draft.revision})` });
+      await refreshDraftsAndPromos();
+    } catch (err) {
+      setStatus({ kind: 'err', text: (err as Error).message || 'Failed to save draft (Sign in with SSO first)' });
     }
-    setStatus({ kind: 'ok', text: `Saved draft "${data.draft.name}" (rev ${data.draft.revision})` });
-    await refresh();
   };
 
   const promoteDraft = async (name: string) => {
     setStatus(null);
     const version = window.prompt(`Version tag for "${name}" (leave blank to auto-increment):`, '') ?? undefined;
-    const res = await fetch(`/api/v1/drafts/${encodeURIComponent(name)}/promote`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...authHeaders() },
-      body: JSON.stringify(version ? { version } : {}),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setStatus({ kind: 'err', text: data.error || 'Promotion failed' });
-      return;
+    try {
+      const data = await client.promoteDraft(name, version);
+      setStatus({ kind: 'ok', text: `Published ${data.release.name}:${data.release.version} to OCI registry` });
+      await refreshDraftsAndPromos();
+    } catch (err) {
+      setStatus({ kind: 'err', text: (err as Error).message || 'Promotion failed' });
     }
-    setStatus({ kind: 'ok', text: `Published ${data.release.name}:${data.release.version} to OCI registry` });
-    await refresh();
   };
 
   const deleteDraft = async (name: string) => {
-    await fetch(`/api/v1/drafts/${encodeURIComponent(name)}`, { method: 'DELETE', headers: authHeaders() });
-    await refresh();
+    await client.deleteDraft(name);
+    await refreshDraftsAndPromos();
   };
 
   const requestPromotion = async (name: string) => {
     setStatus(null);
     const note = window.prompt(`Optional note for reviewers of "${name}":`, '') ?? '';
-    const res = await fetch('/api/v1/promotions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...authHeaders() },
-      body: JSON.stringify({ skillName: name, note }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setStatus({ kind: 'err', text: data.error || 'Failed to submit promotion request' });
-      return;
+    try {
+      const data = await client.requestPromotion(name, note);
+      setStatus({ kind: 'ok', text: `Submitted promotion request #${data.request.id} for "${name}"` });
+      await refreshDraftsAndPromos();
+    } catch (err) {
+      setStatus({ kind: 'err', text: (err as Error).message || 'Failed to submit promotion request' });
     }
-    setStatus({ kind: 'ok', text: `Submitted promotion request #${data.request.id} for "${name}"` });
-    await refresh();
   };
 
   const approvePromotion = async (id: number, version?: string, reviewNote?: string) => {
     setStatus(null);
-    const res = await fetch(`/api/v1/promotions/${id}/approve`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...authHeaders() },
-      body: JSON.stringify({ version, reviewNote }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setStatus({ kind: 'err', text: data.error || 'Approval failed' });
-      return;
+    try {
+      const data = await client.approvePromotion(id, version, reviewNote);
+      setStatus({ kind: 'ok', text: `Approved #${id} and published ${data.release.name}:${data.release.version}` });
+      await refreshDraftsAndPromos();
+    } catch (err) {
+      setStatus({ kind: 'err', text: (err as Error).message || 'Approval failed' });
     }
-    setStatus({ kind: 'ok', text: `Approved #${id} and published ${data.release.name}:${data.release.version}` });
-    await refresh();
   };
 
   const rejectPromotion = async (id: number, reviewNote?: string) => {
     setStatus(null);
-    const res = await fetch(`/api/v1/promotions/${id}/reject`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...authHeaders() },
-      body: JSON.stringify({ reviewNote }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setStatus({ kind: 'err', text: data.error || 'Rejection failed' });
-      return;
+    try {
+      await client.rejectPromotion(id, reviewNote);
+      setStatus({ kind: 'ok', text: `Rejected promotion request #${id}` });
+      await refreshDraftsAndPromos();
+    } catch (err) {
+      setStatus({ kind: 'err', text: (err as Error).message || 'Rejection failed' });
     }
-    setStatus({ kind: 'ok', text: `Rejected promotion request #${id}` });
-    await refresh();
   };
 
   const saveRuntimeSettings = async (patch: Partial<RuntimeSettings>) => {
     setStatus(null);
-    const res = await fetch('/api/v1/settings', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', ...authHeaders() },
-      body: JSON.stringify(patch),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setStatus({ kind: 'err', text: data.error || 'Failed to save settings' });
-      return;
+    try {
+      await client.updateSettings(patch);
+      setStatus({ kind: 'ok', text: 'Hub settings saved and applied immediately.' });
+      await refreshSettings();
+    } catch (err) {
+      setStatus({ kind: 'err', text: (err as Error).message || 'Failed to save settings' });
     }
-    setStatus({ kind: 'ok', text: 'Hub settings saved and applied immediately.' });
-    await refresh();
   };
 
   const batchSignAll = async () => {
     setStatus(null);
-    const res = await fetch('/api/v1/settings/sign-all', { method: 'POST', headers: authHeaders() });
-    const data = await res.json();
-    if (!res.ok) {
-      setStatus({ kind: 'err', text: data.error || 'Batch signing failed' });
-      return;
+    try {
+      const data = await client.batchSignAll();
+      setStatus({ kind: 'ok', text: `Batch signing complete: signed ${data.signed} (${data.failed} failed)` });
+      await refreshSkills();
+    } catch (err) {
+      setStatus({ kind: 'err', text: (err as Error).message || 'Batch signing failed' });
     }
-    setStatus({ kind: 'ok', text: `Batch signing complete: signed ${data.signed} (${data.failed} failed)` });
-    await refresh();
   };
 
   const createServiceToken = async (name: string, role: CallerRole): Promise<string | null> => {
     setStatus(null);
-    const res = await fetch('/api/v1/settings/tokens', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...authHeaders() },
-      body: JSON.stringify({ name, role }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setStatus({ kind: 'err', text: data.error || 'Failed to generate token' });
+    try {
+      const data = await client.createServiceToken(name, role);
+      setStatus({ kind: 'ok', text: `Created ${role} service token "${name}"` });
+      await refreshSettings();
+      return data.token;
+    } catch (err) {
+      setStatus({ kind: 'err', text: (err as Error).message || 'Failed to generate token' });
       return null;
     }
-    setStatus({ kind: 'ok', text: `Created ${role} service token "${name}"` });
-    await refresh();
-    return data.token as string;
   };
 
   const revokeServiceToken = async (id: string) => {
     setStatus(null);
-    const res = await fetch(`/api/v1/settings/tokens/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-      headers: authHeaders(),
-    });
-    if (!res.ok) {
+    try {
+      await client.revokeServiceToken(id);
+      setStatus({ kind: 'ok', text: `Revoked service token ${id}` });
+      await refreshSettings();
+    } catch {
       setStatus({ kind: 'err', text: 'Failed to revoke service token' });
-      return;
     }
-    setStatus({ kind: 'ok', text: `Revoked service token ${id}` });
-    await refresh();
   };
 
   const registerAgentSubmit = async () => {
     setSavingAgent(true);
     setStatus(null);
     try {
-      const res = await fetch('/api/v1/agents', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
-        body: JSON.stringify({
-          importUrl: agentImportUrl.trim() || undefined,
-          name: agentName.trim() || undefined,
-          url: agentUrl.trim() || undefined,
-          description: agentDesc.trim() || undefined,
-          skills: agentSkills,
-          mcpServers: agentMcps,
-        }),
+      const data = await client.registerAgent({
+        importUrl: agentImportUrl.trim() || undefined,
+        name: agentName.trim() || undefined,
+        url: agentUrl.trim() || undefined,
+        description: agentDesc.trim() || undefined,
+        skills: agentSkills,
+        mcpServers: agentMcps,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setStatus({ kind: 'err', text: data.error || 'Failed to register agent' });
-        return;
-      }
       setStatus({ kind: 'ok', text: `Registered A2A agent "${data.agent.name}" (${data.agent.id})` });
       setAgentImportUrl('');
       setAgentName('');
@@ -1028,18 +839,22 @@ export function App() {
       setAgentSkills([]);
       setAgentMcps([]);
       setShowAgentDrawer(false);
-      await refresh();
+      await refreshAgents();
+    } catch (err) {
+      setStatus({ kind: 'err', text: (err as Error).message || 'Failed to register agent' });
     } finally {
       setSavingAgent(false);
     }
   };
 
   const deleteAgentById = async (id: string) => {
-    const res = await fetch(`/api/v1/agents/${encodeURIComponent(id)}`, { method: 'DELETE', headers: authHeaders() });
-    if (res.ok) {
+    try {
+      await client.deleteAgent(id);
       setStatus({ kind: 'ok', text: `Deleted agent "${id}"` });
       setSelectedAgent(null);
-      await refresh();
+      await refreshAgents();
+    } catch (err) {
+      setStatus({ kind: 'err', text: (err as Error).message || 'Failed to delete agent' });
     }
   };
 
@@ -1051,27 +866,18 @@ export function App() {
     setSavingNewMcp(true);
     setStatus(null);
     try {
-      const res = await fetch('/api/v1/mcp-catalog', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
-        body: JSON.stringify({
-          name: newMcpName.trim(),
-          title: newMcpTitle.trim() || newMcpName.trim().split('/').pop(),
-          remoteUrl: newMcpUrl.trim(),
-          transport: newMcpTransport,
-          category: newMcpCategory.trim() || undefined,
-          auth: newMcpAuth.trim() || undefined,
-          owner: newMcpOwner.trim() || undefined,
-          iconUrl: newMcpIconUrl.trim() || undefined,
-          tags: newMcpTags.split(',').map((t) => t.trim()).filter(Boolean),
-          description: newMcpDesc.trim(),
-        }),
+      const data = await client.addCustomMcp({
+        name: newMcpName.trim(),
+        title: newMcpTitle.trim() || newMcpName.trim().split('/').pop(),
+        remoteUrl: newMcpUrl.trim(),
+        transport: newMcpTransport,
+        category: newMcpCategory.trim() || undefined,
+        auth: newMcpAuth.trim() || undefined,
+        owner: newMcpOwner.trim() || undefined,
+        iconUrl: newMcpIconUrl.trim() || undefined,
+        tags: newMcpTags.split(',').map((t) => t.trim()).filter(Boolean),
+        description: newMcpDesc.trim(),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setStatus({ kind: 'err', text: data.error || 'Failed to add MCP server' });
-        return;
-      }
       setStatus({ kind: 'ok', text: `Added MCP server "${data.server.title}" (${data.server.name})` });
       setNewMcpName('');
       setNewMcpTitle('');
@@ -1082,21 +888,22 @@ export function App() {
       setNewMcpTags('');
       setNewMcpDesc('');
       setShowAddMcpDrawer(false);
-      await refresh();
+      await refreshMcp();
+    } catch (err) {
+      setStatus({ kind: 'err', text: (err as Error).message || 'Failed to add MCP server' });
     } finally {
       setSavingNewMcp(false);
     }
   };
 
   const deleteCustomMcpServer = async (name: string) => {
-    const res = await fetch(`/api/v1/mcp-catalog/${encodeURIComponent(name)}?custom=1`, {
-      method: 'DELETE',
-      headers: authHeaders(),
-    });
-    if (res.ok) {
+    try {
+      await client.deleteCustomMcp(name);
       setStatus({ kind: 'ok', text: `Deleted custom MCP server "${name}"` });
       setSelectedMcp(null);
-      await refresh();
+      await refreshMcp();
+    } catch (err) {
+      setStatus({ kind: 'err', text: (err as Error).message || 'Failed to delete MCP server' });
     }
   };
 
@@ -1109,40 +916,30 @@ export function App() {
     summary?: string;
   }) => {
     if (!selected) return;
-    const res = await fetch(`/api/v1/skills/${encodeURIComponent(selected.name)}/evals`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...authHeaders() },
-      body: JSON.stringify({ ...input, version: selected.latestVersion }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setStatus({ kind: 'err', text: data.error || 'Failed to attach evaluation' });
-      return;
+    try {
+      const data = await client.attachSkillEval(selected.name, { ...input, version: selected.latestVersion });
+      setSelectedEvals((prev) => [data.eval, ...prev]);
+      setStatus({ kind: 'ok', text: `Attached & signed eval (${input.provider} · ${input.benchmark})` });
+    } catch (err) {
+      setStatus({ kind: 'err', text: (err as Error).message || 'Failed to attach evaluation' });
     }
-    setSelectedEvals((prev) => [data.eval, ...prev]);
-    setStatus({ kind: 'ok', text: `Attached & signed eval (${input.provider} · ${input.benchmark})` });
   };
 
   const deprecateSelectedSkill = async (skill: CatalogSkill) => {
     const reason = window.prompt(`Reason for deprecating "${skill.name}" (hides from default catalog):`, '');
     if (reason === null) return;
-    const res = await fetch(`/api/v1/skills/${encodeURIComponent(skill.name)}/deprecate`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...authHeaders() },
-      body: JSON.stringify({ reason }),
-    });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      setStatus({ kind: 'err', text: data.error || 'Deprecation failed' });
-      return;
+    try {
+      await client.deprecateSkill(skill.name, reason);
+      setStatus({ kind: 'ok', text: `Deprecated "${skill.name}"` });
+      setSelected(null);
+      await refreshSkills();
+    } catch (err) {
+      setStatus({ kind: 'err', text: (err as Error).message || 'Deprecation failed' });
     }
-    setStatus({ kind: 'ok', text: `Deprecated "${skill.name}"` });
-    setSelected(null);
-    await refresh();
   };
 
   const signOut = async () => {
-    await fetch('/api/v1/auth/logout', { method: 'POST' });
+    await client.logout();
     localStorage.removeItem('ag_token');
     setBearerToken('');
     setMe(null);
@@ -2102,328 +1899,16 @@ export function App() {
             />
           )}
 
-          {nav === 'connect' && (() => {
-            const mcpUrl = `${origin}/mcp`;
-            const mcpRegistryEndpoint = `${origin}/v0.1/servers`;
-            const marketplaceUrl = `${origin}/marketplace/claude/.claude-plugin/marketplace.json`;
-            const ociBase = `${info?.ociRegistry || 'registry.example.com'}/${info?.ociRepoPrefix || 'skills'}`;
-            const cursorConfig = JSON.stringify({ mcpServers: { agentgear: { url: mcpUrl } } }, null, 2);
-            const vscodeConfig = JSON.stringify({ servers: { agentgear: { type: 'http', url: mcpUrl } } }, null, 2);
-            const vscodeGallery = JSON.stringify(
-              { 'chat.mcp.gallery.enabled': true, 'chat.mcp.gallery.serviceUrl': origin },
-              null,
-              2
-            );
-            const sampleSkill = catalog[0]?.name || 'my-skill';
-            const sampleMcp = mcpCatalog[0]?.name || 'com.example/my-mcp';
-
-            const renderSnippet = (id: string, label: string, code: string) => (
-              <div className="snippet">
-                <div className="snippet-bar">
-                  <span className="mono">{label}</span>
-                  <button className="snippet-copy" onClick={() => copyText(id, code)}>
-                    {copiedKey === id ? 'Copied ✓' : 'Copy'}
-                  </button>
-                </div>
-                <pre>{code}</pre>
-              </div>
-            );
-
-            return (
-              <div className="connect-wrap">
-                <div className="connect-endpoints">
-                  <div className="endpoint-card">
-                    <div className="endpoint-head">
-                      <span className="endpoint-label">MCP Streamable HTTP</span>
-                      <button className="snippet-copy" onClick={() => copyText('ep-mcp', mcpUrl)}>
-                        {copiedKey === 'ep-mcp' ? 'Copied ✓' : 'Copy'}
-                      </button>
-                    </div>
-                    <div className="endpoint-val" title={mcpUrl}>{mcpUrl}</div>
-                  </div>
-                  <div className="endpoint-card">
-                    <div className="endpoint-head">
-                      <span className="endpoint-label">Claude Marketplace</span>
-                      <button className="snippet-copy" onClick={() => copyText('ep-mkt', marketplaceUrl)}>
-                        {copiedKey === 'ep-mkt' ? 'Copied ✓' : 'Copy'}
-                      </button>
-                    </div>
-                    <div className="endpoint-val" title={marketplaceUrl}>{marketplaceUrl}</div>
-                  </div>
-                  <div className="endpoint-card">
-                    <div className="endpoint-head">
-                      <span className="endpoint-label">MCP Registry API</span>
-                      <button className="snippet-copy" onClick={() => copyText('ep-reg', mcpRegistryEndpoint)}>
-                        {copiedKey === 'ep-reg' ? 'Copied ✓' : 'Copy'}
-                      </button>
-                    </div>
-                    <div className="endpoint-val" title={mcpRegistryEndpoint}>{mcpRegistryEndpoint}</div>
-                  </div>
-                  <div className="endpoint-card">
-                    <div className="endpoint-head">
-                      <span className="endpoint-label">OCI Skill Registry</span>
-                      <button className="snippet-copy" onClick={() => copyText('ep-oci', ociBase)}>
-                        {copiedKey === 'ep-oci' ? 'Copied ✓' : 'Copy'}
-                      </button>
-                    </div>
-                    <div className="endpoint-val" title={ociBase}>{ociBase}</div>
-                  </div>
-                </div>
-
-                <div className="connect-tabs" role="tablist">
-                  {[
-                    { id: 'claude', label: 'Claude Code' },
-                    { id: 'cursor', label: 'Cursor' },
-                    { id: 'vscode', label: 'VS Code' },
-                    { id: 'grok', label: 'Grok Build' },
-                    { id: 'registry', label: 'MCP Registry' },
-                    { id: 'oci', label: 'OCI / ORAS & API' },
-                  ].map((t) => (
-                    <button
-                      key={t.id}
-                      role="tab"
-                      aria-selected={connectTab === t.id}
-                      className={`connect-tab ${connectTab === t.id ? 'active' : ''}`}
-                      onClick={() => setConnectTab(t.id as typeof connectTab)}
-                    >
-                      {t.label}
-                    </button>
-                  ))}
-                </div>
-
-                {connectTab === 'claude' && (
-                  <section className="connect-panel">
-                    <div className="connect-panel-head">
-                      <div>
-                        <h3 className="connect-panel-title">Claude Code</h3>
-                        <p className="connect-panel-sub">
-                          Connect live via Streamable HTTP MCP (with OIDC SSO) or install versioned skills natively as plugins.
-                        </p>
-                      </div>
-                      <span className="pill ok">Zero CLI · MCP + /plugin</span>
-                    </div>
-                    <div className="connect-steps">
-                      <div className="connect-step">
-                        <div className="step-num">1</div>
-                        <div className="step-body">
-                          <h4 className="step-title">Add the live AgentGear MCP server</h4>
-                          <p className="step-desc">Exposes skills (<code className="md-inline-code">search_skills</code>, <code className="md-inline-code">load_skill</code>), plugin bundles (<code className="md-inline-code">list_plugins</code>), MCP catalog (<code className="md-inline-code">list_mcp_servers</code>), and A2A agents (<code className="md-inline-code">list_agents</code>) directly in Claude Code.</p>
-                          {renderSnippet('claude-mcp', 'Terminal', `claude mcp add --transport http agentgear ${mcpUrl}`)}
-                        </div>
-                      </div>
-                      <div className="connect-step">
-                        <div className="step-num">2</div>
-                        <div className="step-body">
-                          <h4 className="step-title">Optional: Register the native Plugin Marketplace</h4>
-                          <p className="step-desc">Install any published skill or multi-skill bundle as a local Claude Code plugin with immutable OCI archives.</p>
-                          {renderSnippet(
-                            'claude-mkt',
-                            'Terminal',
-                            `claude plugin marketplace add ${marketplaceUrl}\nclaude plugin install ${sampleSkill}@${info?.marketplaceName || 'agentgear'}`
-                          )}
-                        </div>
-                      </div>
-                      <div className="connect-verify">
-                        <strong>Verify in Claude Code</strong>
-                        <span>Run <code className="md-inline-code">/mcp</code> to complete OIDC sign-in, then ask: “List available MCP servers, plugin bundles, and load <code className="md-inline-code">{sampleSkill}</code> from AgentGear.”</span>
-                      </div>
-                    </div>
-                  </section>
-                )}
-
-                {connectTab === 'cursor' && (
-                  <section className="connect-panel">
-                    <div className="connect-panel-head">
-                      <div>
-                        <h3 className="connect-panel-title">Cursor</h3>
-                        <p className="connect-panel-sub">
-                          Connect via Streamable HTTP MCP using dynamic OAuth 2.1 client registration and PKCE SSO.
-                        </p>
-                      </div>
-                      <span className="pill ok">Streamable HTTP</span>
-                    </div>
-                    <div className="connect-steps">
-                      <div className="connect-step">
-                        <div className="step-num">1</div>
-                        <div className="step-body">
-                          <h4 className="step-title">Add AgentGear to your Cursor MCP config</h4>
-                          <p className="step-desc">Place in <code className="md-inline-code">~/.cursor/mcp.json</code> (global) or <code className="md-inline-code">.cursor/mcp.json</code> (project-local) to access skills, plugin bundles, A2A agents, and the full MCP catalog (<code className="md-inline-code">list_mcp_servers</code>).</p>
-                          {renderSnippet('cursor-json', '~/.cursor/mcp.json', cursorConfig)}
-                        </div>
-                      </div>
-                      <div className="connect-step">
-                        <div className="step-num">2</div>
-                        <div className="step-body">
-                          <h4 className="step-title">Authenticate in Cursor Settings → MCP</h4>
-                          <p className="step-desc">Toggle <strong>agentgear</strong> on and click <strong>Authenticate</strong> to finish OIDC browser sign-in.</p>
-                        </div>
-                      </div>
-                      <div className="connect-verify">
-                        <strong>Verify in Cursor</strong>
-                        <span>Ask the agent: “Use AgentGear to list MCP servers, plugin bundles, and load <code className="md-inline-code">{sampleSkill}</code>.”</span>
-                      </div>
-                    </div>
-                  </section>
-                )}
-
-                {connectTab === 'vscode' && (
-                  <section className="connect-panel">
-                    <div className="connect-panel-head">
-                      <div>
-                        <h3 className="connect-panel-title">VS Code</h3>
-                        <p className="connect-panel-sub">
-                          Install 1-click from your federated Official MCP Registry gallery or configure <code className="md-inline-code">mcp.json</code> directly.
-                        </p>
-                      </div>
-                      <span className="pill ok">Streamable HTTP · Gallery</span>
-                    </div>
-                    <div className="connect-steps">
-                      <div className="connect-step">
-                        <div className="step-num">1</div>
-                        <div className="step-body">
-                          <h4 className="step-title">Add AgentGear to VS Code MCP config</h4>
-                          <p className="step-desc">Save in <code className="md-inline-code">.vscode/mcp.json</code> (workspace) or your user MCP settings to query skills, plugin bundles, A2A agents, and MCP servers (<code className="md-inline-code">list_mcp_servers</code>).</p>
-                          {renderSnippet('vscode-json', '.vscode/mcp.json', vscodeConfig)}
-                        </div>
-                      </div>
-                      {vscodeGallery && (
-                        <div className="connect-step">
-                          <div className="step-num">2</div>
-                          <div className="step-body">
-                            <h4 className="step-title">Optional: Enable 1-click Official MCP Registry Gallery</h4>
-                            <p className="step-desc">Add to VS Code <code className="md-inline-code">settings.json</code> to browse and install all federated MCP servers from the sidebar.</p>
-                            {renderSnippet('vscode-gallery', 'settings.json', vscodeGallery)}
-                          </div>
-                        </div>
-                      )}
-                      <div className="connect-verify">
-                        <strong>Verify in VS Code Chat</strong>
-                        <span>Click <strong>Start</strong> on <code className="md-inline-code">agentgear</code>, complete OIDC sign-in, and ask: “List MCP servers and search AgentGear skills for <code className="md-inline-code">{sampleSkill}</code>.”</span>
-                      </div>
-                    </div>
-                  </section>
-                )}
-
-                {connectTab === 'grok' && (
-                  <section className="connect-panel">
-                    <div className="connect-panel-head">
-                      <div>
-                        <h3 className="connect-panel-title">Grok Build</h3>
-                        <p className="connect-panel-sub">
-                          Add AgentGear with a single CLI command or via <code className="md-inline-code">mcp.json</code> using Streamable HTTP + OAuth 2.1.
-                        </p>
-                      </div>
-                      <span className="pill ok">Streamable HTTP</span>
-                    </div>
-                    <div className="connect-steps">
-                      <div className="connect-step">
-                        <div className="step-num">1</div>
-                        <div className="step-body">
-                          <h4 className="step-title">Register via CLI (fastest)</h4>
-                          <p className="step-desc">Connects skills (<code className="md-inline-code">search_skills</code>, <code className="md-inline-code">load_skill</code>), plugin bundles (<code className="md-inline-code">list_plugins</code>), MCP catalog (<code className="md-inline-code">list_mcp_servers</code>), and A2A agents (<code className="md-inline-code">list_agents</code>).</p>
-                          {renderSnippet('grok-cli', 'Terminal', `grok mcp add --transport http agentgear ${mcpUrl}`)}
-                        </div>
-                      </div>
-                      <div className="connect-step">
-                        <div className="step-num">2</div>
-                        <div className="step-body">
-                          <h4 className="step-title">Or add to <code className="md-inline-code">mcp.json</code></h4>
-                          {renderSnippet('grok-json', 'mcp.json', cursorConfig)}
-                        </div>
-                      </div>
-                      <div className="connect-verify">
-                        <strong>Verify in Grok Build</strong>
-                        <span>Complete the OIDC browser prompt on first connect, then ask: “List MCP servers, plugin bundles, and load <code className="md-inline-code">{sampleSkill}</code> from AgentGear.”</span>
-                      </div>
-                    </div>
-                  </section>
-                )}
-
-                {connectTab === 'registry' && (
-                  <section className="connect-panel">
-                    <div className="connect-panel-head">
-                      <div>
-                        <h3 className="connect-panel-title">Official MCP Registry API</h3>
-                        <p className="connect-panel-sub">
-                          AgentGear natively serves the Official MCP Registry <code className="md-inline-code">/v0.1/servers</code> API — merging federated servers, live UI metadata overlays, and hub-registered custom MCPs.
-                        </p>
-                      </div>
-                      <span className="pill ok">Official Registry v0.1</span>
-                    </div>
-                    <div className="connect-steps">
-                      <div className="connect-step">
-                        <div className="step-num">1</div>
-                        <div className="step-body">
-                          <h4 className="step-title">VS Code / Copilot 1-Click MCP Gallery</h4>
-                          <p className="step-desc">Add to VS Code <code className="md-inline-code">settings.json</code> to browse and install every MCP server in this catalog straight from the Extensions / MCP sidebar.</p>
-                          {renderSnippet('reg-vscode', 'settings.json', vscodeGallery)}
-                        </div>
-                      </div>
-                      <div className="connect-step">
-                        <div className="step-num">2</div>
-                        <div className="step-body">
-                          <h4 className="step-title">Query the Merged MCP Catalog via REST</h4>
-                          <p className="step-desc">Discover all MCP servers or fetch a single server’s latest Official Registry envelope (use <code className="md-inline-code">%2F</code> for the slash in the server name).</p>
-                          {renderSnippet(
-                            'reg-curl',
-                            'Terminal',
-                            `curl -sS ${origin}/v0.1/servers | jq '.servers[].server | {name, version, url: .remotes[0].url}'\ncurl -sS ${origin}/v0.1/servers/${encodeURIComponent(sampleMcp)}/versions/latest | jq .`
-                          )}
-                        </div>
-                      </div>
-                      <div className="connect-step">
-                        <div className="step-num">3</div>
-                        <div className="step-body">
-                          <h4 className="step-title">Explore Interactive Swagger UI (OpenAPI 3.1)</h4>
-                          <p className="step-desc">
-                            Browse and test every REST and Official MCP Registry endpoint live at{' '}
-                            <a href="/api/v1" target="_blank" rel="noreferrer" className="link-inline">
-                              {origin}/api/v1
-                            </a>{' '}
-                            (spec at <code className="md-inline-code">{origin}/api/v1/openapi.json</code>).
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                  </section>
-                )}
-
-                {connectTab === 'oci' && (
-                  <section className="connect-panel">
-                    <div className="connect-panel-head">
-                      <div>
-                        <h3 className="connect-panel-title">Direct OCI Pull (APS v1) &amp; Runtime API</h3>
-                        <p className="connect-panel-sub">
-                          Every published skill is an immutable NVIDIA Agent Package Specification (<code className="md-inline-code">agent.package/v1</code>) OCI artifact.
-                        </p>
-                      </div>
-                      <span className="pill accent">agent.package/v1</span>
-                    </div>
-                    <div className="connect-steps">
-                      <div className="connect-step">
-                        <div className="step-num">1</div>
-                        <div className="step-body">
-                          <h4 className="step-title">Pull any skill artifact directly with ORAS</h4>
-                          {renderSnippet('oci-oras', 'Terminal', `oras pull ${ociBase}/${sampleSkill}:1.0.0`)}
-                        </div>
-                      </div>
-                      <div className="connect-step">
-                        <div className="step-num">2</div>
-                        <div className="step-body">
-                          <h4 className="step-title">Inspect catalog &amp; subscribe to live updates (REST + SSE)</h4>
-                          {renderSnippet(
-                            'oci-api',
-                            'Terminal',
-                            `curl -sS ${origin}/api/v1/catalog | jq '.[0]'\ncurl -N ${origin}/api/v1/events`
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  </section>
-                )}
-              </div>
-            );
-          })()}
+          {nav === 'connect' && (
+            <ConnectView
+              origin={origin}
+              info={info}
+              sampleSkill={catalog[0]?.name || 'my-skill'}
+              sampleMcp={mcpCatalog[0]?.name || 'com.example/my-mcp'}
+              copiedKey={copiedKey}
+              onCopy={copyText}
+            />
+          )}
         </main>
 
         {(selected || selectedMcp || selectedAgent || selectedPlugin || showPluginBuilder || showAgentDrawer || showAddMcpDrawer) && (
