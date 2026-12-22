@@ -4,7 +4,6 @@
  */
 import type { CallerIdentity } from '../auth/auth.js';
 import type { AgentGearHubService } from '../hub/service.js';
-import { listMcpCatalog } from './catalog.js';
 
 interface JsonRpcRequest {
   jsonrpc?: string;
@@ -252,10 +251,7 @@ export async function handleMcpJsonRpc(
         if (scope === 'draft') return ok(id, toolText(`Draft skill "${name}" not found`, true));
       }
 
-      if (!(await hub.canAccessSkill(name, caller))) {
-        return ok(id, toolText(`Forbidden: skill "${name}" is restricted to operators and admins`, true));
-      }
-      const loaded = await hub.readPublishedSkillFile(name, 'SKILL.md', version);
+      const loaded = await hub.readPublishedSkillFile(name, 'SKILL.md', version, caller);
       if (!loaded) return ok(id, toolText(`Published skill "${name}" not found`, true));
       hub.recordUsage({ eventType: 'load_skill', skillName: loaded.release.name, client: 'mcp', actor: caller.username });
 
@@ -292,10 +288,7 @@ export async function handleMcpJsonRpc(
         if (draftFile) return ok(id, toolText(draftFile.content));
       }
 
-      if (!(await hub.canAccessSkill(name, caller))) {
-        return ok(id, toolText(`Forbidden: skill "${name}" is restricted to operators and admins`, true));
-      }
-      const loaded = await hub.readPublishedSkillFile(name, relPath, version);
+      const loaded = await hub.readPublishedSkillFile(name, relPath, version, caller);
       if (!loaded) return ok(id, toolText(`Resource "${relPath}" not found in skill "${name}"`, true));
       return ok(id, toolText(loaded.content.toString('utf8')));
     }
@@ -352,10 +345,7 @@ export async function handleMcpJsonRpc(
       const name = String(args.name || '').trim().toLowerCase();
       const version = typeof args.version === 'string' ? args.version : undefined;
       if (!name) return ok(id, toolText('Missing required argument: name', true));
-      if (!(await hub.canAccessSkill(name, caller))) {
-        return ok(id, toolText(`Forbidden: skill "${name}" is restricted to operators and admins`, true));
-      }
-      const report = await hub.verifySkillRelease(name, version);
+      const report = await hub.verifySkillRelease(name, version, caller);
       return ok(id, toolText(JSON.stringify(report, null, 2)));
     }
 
@@ -367,7 +357,7 @@ export async function handleMcpJsonRpc(
     if (toolName === 'list_mcp_servers') {
       const query = typeof args.query === 'string' ? args.query.trim().toLowerCase() : '';
       const category = typeof args.category === 'string' ? args.category.trim().toLowerCase() : '';
-      const { servers } = await listMcpCatalog({ registryUrl: hub.cfg.mcpRegistryUrl, storage: hub.storage, caller });
+      const { servers } = await hub.listMcpCatalog(caller);
       const filtered = servers.filter((s) => {
         if (category && (s.category || '').toLowerCase() !== category) return false;
         if (query) {

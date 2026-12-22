@@ -1,5 +1,6 @@
 /**
- * Official MCP Registry (/v0/servers) federation + local metadata override overlay.
+ * Official MCP Registry (/v0/servers) types and v0.1 envelope serializer.
+ * Runtime federation with instance-scoped caching lives in `hub/ecosystem.ts`.
  */
 import type { McpServerOverride, StorageProvider, VisibilityPolicies } from '../storage/types.js';
 import { canAccessVisibility, type CallerIdentity } from '../auth/auth.js';
@@ -26,6 +27,28 @@ export interface McpCatalogServer {
   isPublic?: boolean;
 }
 
+export interface OfficialRegistryServerEnvelope {
+  server: {
+    $schema: string;
+    name: string;
+    title: string;
+    description: string;
+    version: string;
+    websiteUrl?: string;
+    icons?: Array<{ src: string; mimeType: string; sizes?: string[]; theme?: string }>;
+    remotes?: Array<{ type: string; url: string }>;
+    _meta?: Record<string, unknown>;
+  };
+  _meta: {
+    'io.modelcontextprotocol.registry/official': {
+      status: 'active';
+      publishedAt: string;
+      updatedAt: string;
+      isLatest: boolean;
+    };
+  };
+}
+
 interface RawRegistryServer {
   name?: string;
   title?: string;
@@ -37,42 +60,31 @@ interface RawRegistryServer {
   _meta?: Record<string, unknown>;
 }
 
-let cachedRegistry: { url: string; at: number; items: RawRegistryServer[] } | null = null;
-
-async function fetchRegistryServers(registryUrl: string): Promise<RawRegistryServer[]> {
-  if (cachedRegistry && cachedRegistry.url === registryUrl && Date.now() - cachedRegistry.at < 60_000) {
-    return cachedRegistry.items;
-  }
-  const url = `${registryUrl.replace(/\/+$/, '')}/v0/servers?limit=100`;
-  const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
-  if (!res.ok) throw new Error(`MCP Registry fetch failed (${res.status})`);
-  const data = (await res.json()) as { servers?: Array<{ server?: RawRegistryServer } & RawRegistryServer> } | RawRegistryServer[];
-  const rawList = Array.isArray(data) ? data : data.servers || [];
-
-  // Deduplicate by server name keeping latest entry
-  const byName = new Map<string, RawRegistryServer>();
-  for (const entry of rawList) {
-    const srv = ('server' in entry && entry.server ? entry.server : entry) as RawRegistryServer;
-    if (srv.name) byName.set(srv.name, srv);
-  }
-  const items = [...byName.values()];
-  cachedRegistry = { url: registryUrl, at: Date.now(), items };
-  return items;
-}
-
+/** Standalone helper for callers outside EcosystemModule (accepts injectable fetchImpl). */
 export async function listMcpCatalog(opts: {
   registryUrl?: string;
   storage: StorageProvider;
   caller?: CallerIdentity | null;
+  fetchImpl?: typeof fetch;
 }): Promise<{ registryUrl: string | null; servers: McpCatalogServer[] }> {
-  const overrides = new Map<string, McpServerOverride>();
-  for (const o of await opts.storage.listMcpOverrides()) {
-    overrides.set(o.name, o);
-  }
+  const fetchFn = opts.fetchImpl ?? globalThis.fetch.bind(globalThis);
+  const [overridesList, allSkills, customServers, savedVis] = await Promise.all([
+    opts.storage.listMcpOverrides(),
+    opts.storage.listCatalog(),
+    opts.storage.listCustomMcpServers(),
+    opts.storage.getSetting<Partial<VisibilityPolicies>>('visibility_policies'),
+  ]);
+  const skillPolicies = savedVis?.skills && typeof savedVis.skills === 'object' ? savedVis.skills : {};
+  const mcpPolicies = savedVis?.mcps && typeof savedVis.mcps === 'object' ? savedVis.mcps : {};
 
-  // Map MCP server canonical name -> linked published skills
+  const overrides = new Map<string, McpServerOverride>();
+  for (const o of overridesList) overrides.set(o.name, o);
+
   const linkedByServer = new Map<string, string[]>();
-  for (const skill of await opts.storage.listCatalog()) {
+  for (const skill of allSkills) {
+    if (opts.caller !== undefined && !canAccessVisibility(opts.caller, Boolean(skillPolicies[skill.name]))) {
+      continue;
+    }
     for (const srv of skill.mcpServers) {
       const list = linkedByServer.get(srv) || [];
       list.push(skill.name);
@@ -80,14 +92,26 @@ export async function listMcpCatalog(opts: {
     }
   }
 
-  const rawServers = opts.registryUrl ? await fetchRegistryServers(opts.registryUrl) : [];
-  const serversByName = new Map<string, McpCatalogServer>();
+  let rawServers: RawRegistryServer[] = [];
+  if (opts.registryUrl) {
+    const url = `${opts.registryUrl.replace(/\/+$/, '')}/v0/servers?limit=100`;
+    const res = await fetchFn(url, { signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) throw new Error(`MCP Registry fetch failed (${res.status})`);
+    const data = (await res.json()) as { servers?: Array<{ server?: RawRegistryServer } & RawRegistryServer> } | RawRegistryServer[];
+    const rawList = Array.isArray(data) ? data : data.servers || [];
+    const byName = new Map<string, RawRegistryServer>();
+    for (const entry of rawList) {
+      const srv = ('server' in entry && entry.server ? entry.server : entry) as RawRegistryServer;
+      if (srv.name) byName.set(srv.name, srv);
+    }
+    rawServers = [...byName.values()];
+  }
 
+  const serversByName = new Map<string, McpCatalogServer>();
   for (const s of rawServers) {
     const name = s.name || 'unknown';
     const pubMeta = (s._meta?.['io.modelcontextprotocol.registry/publisher-provided'] || {}) as Record<string, unknown>;
     const ov = overrides.get(name);
-
     const lightIcon = s.icons?.find((i) => i.src)?.src;
     const remote = s.remotes?.[0];
     const baseTags = Array.isArray(pubMeta.tags) ? pubMeta.tags.map(String) : [];
@@ -114,8 +138,7 @@ export async function listMcpCatalog(opts: {
     });
   }
 
-  // Merge hub-registered custom MCP servers
-  for (const c of await opts.storage.listCustomMcpServers()) {
+  for (const c of customServers) {
     const ov = overrides.get(c.name);
     serversByName.set(c.name, {
       name: c.name,
@@ -138,8 +161,6 @@ export async function listMcpCatalog(opts: {
     });
   }
 
-  const savedVis = (await opts.storage.getSetting<Partial<VisibilityPolicies>>('visibility_policies')) || {};
-  const mcpPolicies = savedVis.mcps && typeof savedVis.mcps === 'object' ? savedVis.mcps : {};
   const allServers = [...serversByName.values()]
     .map((s) => ({ ...s, isPublic: Boolean(mcpPolicies[s.name]) }))
     .sort((a, b) => a.title.localeCompare(b.title));
@@ -148,28 +169,6 @@ export async function listMcpCatalog(opts: {
       ? allServers
       : allServers.filter((s) => canAccessVisibility(opts.caller, s.isPublic));
   return { registryUrl: opts.registryUrl || null, servers };
-}
-
-export interface OfficialRegistryServerEnvelope {
-  server: {
-    $schema: string;
-    name: string;
-    title: string;
-    description: string;
-    version: string;
-    websiteUrl?: string;
-    icons?: Array<{ src: string; mimeType: string; sizes?: string[]; theme?: string }>;
-    remotes?: Array<{ type: string; url: string }>;
-    _meta?: Record<string, unknown>;
-  };
-  _meta: {
-    'io.modelcontextprotocol.registry/official': {
-      status: 'active';
-      publishedAt: string;
-      updatedAt: string;
-      isLatest: boolean;
-    };
-  };
 }
 
 /** Convert an AgentGear McpCatalogServer (federated + override or custom) to an Official MCP Registry v0.1 envelope. */

@@ -1,28 +1,18 @@
 /**
- * Pure Node HTTP router for agentgear:
- * - GET  /healthz
- * - GET  /api/v1/me
- * - GET  /api/v1/catalog
- * - GET  /api/v1/skills/:name/versions
- * - GET  /api/v1/skills/:name/files/*
- * - POST /api/v1/skills/publish
- * - GET/PUT/DELETE /api/v1/drafts[/:name]
- * - POST /api/v1/drafts/:name/promote
- * - GET  /api/v1/events (SSE)
- * - POST /mcp (Streamable HTTP MCP Server)
- * - GET  /marketplace/claude/.claude-plugin/marketplace.json
- * - GET  /marketplace/archives/:digest.tar.gz
+ * Thin HTTP transport adapter for AgentGear.
+ * All visibility, RBAC, audit, and storage invariants live behind AgentGearHubService.
  */
 import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname, join, resolve, sep } from 'node:path';
-import type { AuthResolver } from '../auth/auth.js';
+import type { AuthResolver, CallerIdentity } from '../auth/auth.js';
+import { DomainError, ForbiddenError, ValidationError } from '../hub/errors.js';
 import type { AgentGearHubService, HubEvent } from '../hub/service.js';
 import { buildClaudeHttpMarketplace } from '../marketplace/exporter.js';
-import { listMcpCatalog, toOfficialRegistryEntry } from '../mcp/catalog.js';
+import { toOfficialRegistryEntry } from '../mcp/catalog.js';
 import { handleMcpJsonRpc } from '../mcp/handler.js';
-import { buildOpenApiSpec, renderSwaggerUiHtml } from './openapi.js';
 import type { StoredFileEntry } from '../storage/types.js';
+import { buildOpenApiSpec, renderSwaggerUiHtml } from './openapi.js';
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -33,6 +23,25 @@ const MIME_TYPES: Record<string, string> = {
   '.png': 'image/png',
   '.ico': 'image/x-icon',
 };
+
+const PUBLIC_CATALOG_GET_PATTERNS: ReadonlyArray<RegExp> = [
+  /^\/api\/v1\/mcp-catalog$/,
+  /^\/api\/v1\/catalog$/,
+  /^\/api\/v1\/analytics$/,
+  /^\/api\/v1\/plugins$/,
+  /^\/api\/v1\/agents$/,
+  /^\/api\/v1\/agents\/[a-z0-9-]+\/agent-card\.json$/,
+  /^\/api\/v1\/skills\/[a-z0-9-]+\/evals$/,
+  /^\/api\/v1\/graph$/,
+  /^\/api\/v1\/skills\/[a-z0-9-]+\/verify$/,
+  /^\/api\/v1\/plugins\/[a-z0-9-]+\/verify$/,
+  /^\/api\/v1\/skills\/[a-z0-9-]+\/versions$/,
+  /^\/api\/v1\/skills\/[a-z0-9-]+\/files\/.+$/,
+];
+
+function isPublicCatalogRead(method: string, path: string): boolean {
+  return method === 'GET' && PUBLIC_CATALOG_GET_PATTERNS.some((re) => re.test(path));
+}
 
 function sendJson(res: ServerResponse, status: number, payload: unknown): void {
   const body = JSON.stringify(payload);
@@ -49,33 +58,55 @@ async function readJsonBody(req: IncomingMessage, maxBytes = 10 * 1024 * 1024): 
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     total += buf.length;
-    if (total > maxBytes) throw new Error('Request body too large');
+    if (total > maxBytes) throw new ValidationError('Request body too large');
     chunks.push(buf);
   }
-  if (chunks.length === 0) return {};
-  return JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>;
+  const raw = Buffer.concat(chunks).toString('utf8').trim();
+  if (!raw) return {};
+  try {
+    return JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    throw new ValidationError('Invalid JSON request body');
+  }
 }
 
-export function createRequestHandler(deps: {
+function requireOperator(caller: CallerIdentity | null, message: string): asserts caller is CallerIdentity {
+  if (!caller || !caller.canPublish) throw new ForbiddenError(message);
+}
+
+function requireAdmin(caller: CallerIdentity | null, message: string): asserts caller is CallerIdentity {
+  if (!caller || !caller.isAdmin) throw new ForbiddenError(message);
+}
+
+export function createRequestHandler(opts: {
   hub: AgentGearHubService;
   auth: AuthResolver;
   webDistDir?: string;
-}) {
-  const { hub, auth, webDistDir } = deps;
+}): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
+  const { hub, auth, webDistDir } = opts;
 
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const method = (req.method || 'GET').toUpperCase();
-    const url = new URL(req.url || '/', 'http://localhost');
-    const path = url.pathname;
-
     try {
-      // Health check (unauthenticated)
-      if (method === 'GET' && path === '/healthz') {
-        sendJson(res, 200, { ok: true, service: 'agentgear', version: '0.1.0' });
+      const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+      const path = url.pathname;
+      const method = (req.method || 'GET').toUpperCase();
+
+      // CORS for browser UI & MCP clients
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Act-As, X-Act-As-Groups, X-Dev-User, X-Dev-Role');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+      if (method === 'OPTIONS') {
+        res.writeHead(204);
+        res.end();
         return;
       }
 
-      // RFC 9728 OAuth 2.1 Protected Resource Metadata for MCP clients (Claude Code, Cursor, VS Code, Grok Build)
+      if (method === 'GET' && path === '/healthz') {
+        sendJson(res, 200, { ok: true, service: 'agentgear', version: '0.2.0' });
+        return;
+      }
+
+      // RFC 9728 OAuth 2.1 Protected Resource Metadata for MCP clients
       if (
         method === 'GET' &&
         (path === '/.well-known/oauth-protected-resource' || path === '/.well-known/oauth-protected-resource/mcp')
@@ -114,7 +145,6 @@ export function createRequestHandler(deps: {
       }
 
       // Official MCP Registry Marketplace API (/v0/* and /v0.1/*)
-      // Serves merged view: federated registry + live UI overrides + hub-registered custom MCPs
       if (method === 'GET' && (path === '/v0/health' || path === '/v0.1/health')) {
         sendJson(res, 200, { status: 'ok', service: 'agentgear' });
         return;
@@ -122,7 +152,7 @@ export function createRequestHandler(deps: {
 
       if (method === 'GET' && (path === '/v0/servers' || path === '/v0.1/servers')) {
         const caller = await auth.resolve(req);
-        const { servers } = await listMcpCatalog({ registryUrl: hub.cfg.mcpRegistryUrl, storage: hub.storage, caller });
+        const { servers } = await hub.listMcpCatalog(caller);
         const search = (url.searchParams.get('search') || '').trim().toLowerCase();
         const limit = Math.min(200, Math.max(1, Number.parseInt(url.searchParams.get('limit') || '100', 10) || 100));
         const filtered = search
@@ -131,10 +161,7 @@ export function createRequestHandler(deps: {
             )
           : servers;
         const page = filtered.slice(0, limit).map(toOfficialRegistryEntry);
-        sendJson(res, 200, {
-          servers: page,
-          metadata: { count: page.length },
-        });
+        sendJson(res, 200, { servers: page, metadata: { count: page.length } });
         return;
       }
 
@@ -143,7 +170,7 @@ export function createRequestHandler(deps: {
         const caller = await auth.resolve(req);
         const serverName = decodeURIComponent(regVerMatch[1]);
         const reqVersion = regVerMatch[2] ? decodeURIComponent(regVerMatch[2]) : null;
-        const { servers } = await listMcpCatalog({ registryUrl: hub.cfg.mcpRegistryUrl, storage: hub.storage, caller });
+        const { servers } = await hub.listMcpCatalog(caller);
         const found = servers.find((s) => s.name === serverName);
         if (!found) {
           sendJson(res, 404, { error: `MCP server "${serverName}" not found` });
@@ -162,29 +189,32 @@ export function createRequestHandler(deps: {
         return;
       }
 
-      // Live HTTP Claude Code Marketplace (unauthenticated or bearer-optional)
+      // Live HTTP Claude Code Marketplace
       if (method === 'GET' && path === '/marketplace/claude/.claude-plugin/marketplace.json') {
         const caller = await auth.resolve(req);
         const catalog = await hub.listCatalog({}, caller);
         const shaMap = new Map<string, string>();
         for (const item of catalog) {
-          const arch = await hub.getOrBuildArchiveByDigest(item.digest).catch(() => null);
+          const arch = await hub.getOrBuildArchiveByDigest(item.digest, caller).catch(() => null);
           if (arch) shaMap.set(item.digest, arch.sha256);
         }
         const pluginBundles = await hub.listPlugins({}, caller);
         for (const b of pluginBundles) {
-          const entry = await hub.getOrBuildArchiveByDigest(b.digest).catch(() => null);
+          const entry = await hub.getOrBuildArchiveByDigest(b.digest, caller).catch(() => null);
           if (entry) shaMap.set(b.digest, entry.sha256);
         }
-        const manifest = buildClaudeHttpMarketplace({
-          publicUrl: hub.cfg.publicUrl,
-          marketplaceName: hub.cfg.marketplaceName,
-          marketplaceOwner: hub.cfg.marketplaceOwner,
-          catalog,
-          pluginBundles,
-          getArchiveSha256: (digest) => shaMap.get(digest) ?? null,
-        });
-        sendJson(res, 200, manifest);
+        sendJson(
+          res,
+          200,
+          buildClaudeHttpMarketplace({
+            publicUrl: hub.cfg.publicUrl,
+            marketplaceName: hub.cfg.marketplaceName,
+            marketplaceOwner: hub.cfg.marketplaceOwner,
+            catalog,
+            pluginBundles,
+            getArchiveSha256: (digest) => shaMap.get(digest) ?? null,
+          })
+        );
         return;
       }
 
@@ -192,29 +222,12 @@ export function createRequestHandler(deps: {
       if (method === 'GET' && archiveMatch) {
         const digest = decodeURIComponent(archiveMatch[1]);
         const caller = await auth.resolve(req);
-        const skillRelease = await hub.storage.getReleaseByDigest(digest);
-        const pluginRelease = skillRelease ? null : await hub.storage.getPluginByDigest(digest);
-        if (skillRelease && !(await hub.canAccessSkill(skillRelease.name, caller))) {
-          sendJson(res, 403, { error: 'Forbidden: skill is restricted to operators and admins' });
-          return;
-        }
-        if (pluginRelease && !(await hub.canAccessPlugin(pluginRelease, caller))) {
-          sendJson(res, 403, { error: 'Forbidden: plugin bundle is restricted to operators and admins' });
-          return;
-        }
-        const cached = await hub.getOrBuildArchiveByDigest(digest);
+        const cached = await hub.getOrBuildArchiveByDigest(digest, caller);
         if (!cached) {
           sendJson(res, 404, { error: 'Archive not found' });
           return;
         }
-        const releaseForArchive = skillRelease || pluginRelease;
-        if (releaseForArchive) {
-          hub.recordUsage({
-            eventType: 'archive_download',
-            skillName: releaseForArchive.name,
-            client: 'claude-marketplace',
-          });
-        }
+        hub.recordUsage({ eventType: 'archive_download', skillName: digest, client: 'claude-marketplace' });
         res.writeHead(200, {
           'Content-Type': 'application/zip',
           'Content-Length': String(cached.zip.length),
@@ -248,13 +261,12 @@ export function createRequestHandler(deps: {
         res.end(html);
         return;
       }
-
       if (method === 'GET' && path === '/api/v1/openapi.json') {
         sendJson(res, 200, buildOpenApiSpec(hub.cfg.publicUrl));
         return;
       }
 
-      // Public read-only catalog & info endpoints (when runtime publicCatalog=true, default)
+      // Public metadata endpoints
       const runtimeSettings = await hub.getRuntimeSettings();
       if (method === 'GET' && path === '/api/v1/info') {
         sendJson(res, 200, {
@@ -273,135 +285,15 @@ export function createRequestHandler(deps: {
         });
         return;
       }
-
       if (method === 'GET' && path === '/api/v1/signing-key') {
         sendJson(res, 200, hub.getSigningKeyInfo());
         return;
       }
 
-      if (runtimeSettings.publicCatalog && method === 'GET' && path === '/api/v1/mcp-catalog') {
-        const caller = await auth.resolve(req);
-        const result = await listMcpCatalog({ registryUrl: hub.cfg.mcpRegistryUrl, storage: hub.storage, caller });
-        sendJson(res, 200, result);
-        return;
-      }
-
-      if (runtimeSettings.publicCatalog && method === 'GET') {
-        if (path === '/api/v1/catalog') {
-          const caller = await auth.resolve(req);
-          const query = url.searchParams.get('q') || undefined;
-          const tag = url.searchParams.get('tag') || undefined;
-          sendJson(res, 200, { skills: await hub.listCatalog({ query, tag }, caller) });
-          return;
-        }
-        if (path === '/api/v1/analytics') {
-          sendJson(res, 200, await hub.getUsageAnalytics());
-          return;
-        }
-        if (path === '/api/v1/plugins') {
-          const caller = await auth.resolve(req);
-          const query = url.searchParams.get('q') || undefined;
-          sendJson(res, 200, { plugins: await hub.listPlugins({ query }, caller) });
-          return;
-        }
-        if (path === '/api/v1/agents') {
-          const caller = await auth.resolve(req);
-          const query = url.searchParams.get('q') || undefined;
-          sendJson(res, 200, { agents: await hub.listAgents({ query }, caller) });
-          return;
-        }
-        const cardMatch = path.match(/^\/api\/v1\/agents\/([a-z0-9-]+)\/agent-card\.json$/);
-        if (cardMatch) {
-          const caller = await auth.resolve(req);
-          if (!(await hub.canAccessAgent(cardMatch[1], caller))) {
-            sendJson(res, 403, { error: 'Forbidden: agent is restricted to operators and admins' });
-            return;
-          }
-          const ag = await hub.getAgent(cardMatch[1]);
-          sendJson(res, ag ? 200 : 404, ag ? ag.agentCard : { error: 'Agent not found' });
-          return;
-        }
-        const evalsMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/evals$/);
-        if (evalsMatch) {
-          const caller = await auth.resolve(req);
-          if (!(await hub.canAccessSkill(evalsMatch[1], caller))) {
-            sendJson(res, 403, { error: 'Forbidden: skill is restricted to operators and admins' });
-            return;
-          }
-          sendJson(res, 200, { evals: await hub.listSkillEvals(evalsMatch[1]) });
-          return;
-        }
-        if (path === '/api/v1/graph') {
-          const caller = await auth.resolve(req);
-          const mcpRes = await listMcpCatalog({ registryUrl: hub.cfg.mcpRegistryUrl, storage: hub.storage, caller }).catch(() => ({ servers: [] }));
-          sendJson(res, 200, await hub.buildDependencyGraph(mcpRes.servers, caller));
-          return;
-        }
-        const verifySkillMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/verify$/);
-        if (verifySkillMatch) {
-          const caller = await auth.resolve(req);
-          if (!(await hub.canAccessSkill(verifySkillMatch[1], caller))) {
-            sendJson(res, 403, { error: 'Forbidden: skill is restricted to operators and admins' });
-            return;
-          }
-          const version = url.searchParams.get('version') || undefined;
-          const report = await hub.verifySkillRelease(verifySkillMatch[1], version);
-          sendJson(res, 200, report);
-          return;
-        }
-        const verifyPluginMatch = path.match(/^\/api\/v1\/plugins\/([a-z0-9-]+)\/verify$/);
-        if (verifyPluginMatch) {
-          const caller = await auth.resolve(req);
-          const version = url.searchParams.get('version') || undefined;
-          const plugin = await hub.storage.getPlugin(verifyPluginMatch[1], version);
-          if (plugin && !(await hub.canAccessPlugin(plugin, caller))) {
-            sendJson(res, 403, { error: 'Forbidden: plugin bundle is restricted to operators and admins' });
-            return;
-          }
-          const report = await hub.verifyPluginRelease(verifyPluginMatch[1], version);
-          sendJson(res, 200, report);
-          return;
-        }
-        const versionsMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/versions$/);
-        if (versionsMatch) {
-          const caller = await auth.resolve(req);
-          if (!(await hub.canAccessSkill(versionsMatch[1], caller))) {
-            sendJson(res, 403, { error: 'Forbidden: skill is restricted to operators and admins' });
-            return;
-          }
-          sendJson(res, 200, { name: versionsMatch[1], versions: await hub.listVersions(versionsMatch[1]) });
-          return;
-        }
-        const fileMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/files\/(.+)$/);
-        if (fileMatch) {
-          const caller = await auth.resolve(req);
-          if (!(await hub.canAccessSkill(fileMatch[1], caller))) {
-            sendJson(res, 403, { error: 'Forbidden: skill is restricted to operators and admins' });
-            return;
-          }
-          const version = url.searchParams.get('version') || undefined;
-          const loaded = await hub.readPublishedSkillFile(fileMatch[1], decodeURIComponent(fileMatch[2]), version);
-          if (!loaded) {
-            sendJson(res, 404, { error: 'Skill or file not found' });
-            return;
-          }
-          if (decodeURIComponent(fileMatch[2]) === 'SKILL.md') {
-            hub.recordUsage({ eventType: 'skill_read', skillName: fileMatch[1], client: 'web-or-api' });
-          }
-          const isPublic = await hub.isEntityPublic('skills', fileMatch[1]);
-          sendJson(res, 200, {
-            release: { ...loaded.release, isPublic },
-            files: loaded.files,
-            content: loaded.content.toString('utf8'),
-          });
-          return;
-        }
-      }
-
-      // Authenticated API & MCP endpoints
+      // Unified API & MCP router (single route table; publicCatalog controls anonymous catalog GETs)
       if (path.startsWith('/api/') || path === '/mcp') {
         const caller = await auth.resolve(req);
-        if (!caller) {
+        if (!caller && !(runtimeSettings.publicCatalog && isPublicCatalogRead(method, path))) {
           if (path === '/mcp' && hub.cfg.oidcIssuer) {
             res.setHeader(
               'WWW-Authenticate',
@@ -412,11 +304,105 @@ export function createRequestHandler(deps: {
           return;
         }
 
-        // Built-in Streamable HTTP MCP Server
+        // ---- Public-optional read routes (single implementation for publicCatalog=true/false) ----
+
+        if (method === 'GET' && path === '/api/v1/mcp-catalog') {
+          sendJson(res, 200, await hub.listMcpCatalog(caller));
+          return;
+        }
+
+        if (method === 'GET' && path === '/api/v1/catalog') {
+          const query = url.searchParams.get('q') || undefined;
+          const tag = url.searchParams.get('tag') || undefined;
+          sendJson(res, 200, { skills: await hub.listCatalog({ query, tag }, caller) });
+          return;
+        }
+
+        if (method === 'GET' && path === '/api/v1/analytics') {
+          sendJson(res, 200, await hub.getUsageAnalytics());
+          return;
+        }
+
+        if (method === 'GET' && path === '/api/v1/plugins') {
+          const query = url.searchParams.get('q') || undefined;
+          sendJson(res, 200, { plugins: await hub.listPlugins({ query }, caller) });
+          return;
+        }
+
+        if (method === 'GET' && path === '/api/v1/agents') {
+          const query = url.searchParams.get('q') || undefined;
+          sendJson(res, 200, { agents: await hub.listAgents({ query }, caller) });
+          return;
+        }
+
+        const cardMatch = path.match(/^\/api\/v1\/agents\/([a-z0-9-]+)\/agent-card\.json$/);
+        if (method === 'GET' && cardMatch) {
+          const ag = await hub.getAgent(cardMatch[1], caller);
+          sendJson(res, ag ? 200 : 404, ag ? ag.agentCard : { error: 'Agent not found' });
+          return;
+        }
+
+        if (method === 'GET' && path === '/api/v1/graph') {
+          sendJson(res, 200, await hub.buildDependencyGraph(undefined, caller));
+          return;
+        }
+
+        const verifySkillMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/verify$/);
+        if (method === 'GET' && verifySkillMatch) {
+          const version = url.searchParams.get('version') || undefined;
+          sendJson(res, 200, await hub.verifySkillRelease(verifySkillMatch[1], version, caller));
+          return;
+        }
+
+        const verifyPluginMatch = path.match(/^\/api\/v1\/plugins\/([a-z0-9-]+)\/verify$/);
+        if (method === 'GET' && verifyPluginMatch) {
+          const version = url.searchParams.get('version') || undefined;
+          sendJson(res, 200, await hub.verifyPluginRelease(verifyPluginMatch[1], version, caller));
+          return;
+        }
+
+        const versionsMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/versions$/);
+        if (method === 'GET' && versionsMatch) {
+          sendJson(res, 200, { name: versionsMatch[1], versions: await hub.listVersions(versionsMatch[1], caller) });
+          return;
+        }
+
+        const fileMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/files\/(.+)$/);
+        if (method === 'GET' && fileMatch) {
+          const version = url.searchParams.get('version') || undefined;
+          const relPath = decodeURIComponent(fileMatch[2]);
+          const loaded = await hub.readPublishedSkillFile(fileMatch[1], relPath, version, caller);
+          if (!loaded) {
+            sendJson(res, 404, { error: 'Skill or file not found' });
+            return;
+          }
+          if (relPath === 'SKILL.md') {
+            hub.recordUsage({ eventType: 'skill_read', skillName: fileMatch[1], client: 'web-or-api' });
+          }
+          const isPublic = await hub.isEntityPublic('skills', fileMatch[1]);
+          sendJson(res, 200, {
+            release: { ...loaded.release, isPublic },
+            files: loaded.files,
+            content: loaded.content.toString('utf8'),
+          });
+          return;
+        }
+
+        const skillEvalsMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/evals$/);
+        if (method === 'GET' && skillEvalsMatch) {
+          sendJson(res, 200, { evals: await hub.listSkillEvals(skillEvalsMatch[1], caller) });
+          return;
+        }
+
+        // ---- Authenticated routes (caller guaranteed non-null below) ----
+        if (!caller) {
+          sendJson(res, 401, { error: 'Unauthorized' });
+          return;
+        }
+
         if (method === 'POST' && path === '/mcp') {
           const body = await readJsonBody(req);
-          const rpcResp = await handleMcpJsonRpc(body, caller, hub);
-          sendJson(res, 200, rpcResp);
+          sendJson(res, 200, await handleMcpJsonRpc(body, caller, hub));
           return;
         }
 
@@ -426,85 +412,52 @@ export function createRequestHandler(deps: {
         }
 
         if (method === 'POST' && path === '/api/v1/bulk/visibility') {
-          if (!caller.canPublish) {
-            sendJson(res, 403, { error: 'Bulk visibility updates require operator or admin role' });
-            return;
-          }
+          requireOperator(caller, 'Bulk visibility updates require operator or admin role');
           const body = await readJsonBody(req);
           const kind = body.kind;
           if (kind !== 'skills' && kind !== 'plugins' && kind !== 'mcps' && kind !== 'agents') {
-            sendJson(res, 400, { error: 'kind must be one of: skills, plugins, mcps, agents' });
-            return;
+            throw new ValidationError('kind must be one of: skills, plugins, mcps, agents');
           }
           const ids = Array.isArray(body.ids) ? body.ids.map(String).filter(Boolean) : [];
-          if (ids.length === 0) {
-            sendJson(res, 400, { error: 'ids[] must contain at least one item' });
-            return;
-          }
-          const result = await hub.setBulkEntityVisibility({
-            kind,
-            ids,
-            isPublic: Boolean(body.isPublic),
-            actor: caller.username,
-            actorRole: caller.role,
-          });
-          sendJson(res, 200, result);
-          return;
-        }
-
-        if (method === 'GET' && path === '/api/v1/mcp-catalog') {
-          const result = await listMcpCatalog({ registryUrl: hub.cfg.mcpRegistryUrl, storage: hub.storage, caller });
-          sendJson(res, 200, result);
+          if (ids.length === 0) throw new ValidationError('ids[] must contain at least one item');
+          sendJson(
+            res,
+            200,
+            await hub.setBulkEntityVisibility({
+              kind,
+              ids,
+              isPublic: Boolean(body.isPublic),
+              actor: caller.username,
+              actorRole: caller.role,
+            })
+          );
           return;
         }
 
         if (method === 'POST' && path === '/api/v1/mcp-catalog') {
-          if (!caller.canPublish) {
-            sendJson(res, 403, { error: 'Adding MCP servers requires operator or admin role' });
-            return;
-          }
+          requireOperator(caller, 'Adding MCP servers requires operator or admin role');
           const body = await readJsonBody(req);
           const name = typeof body.name === 'string' ? body.name.trim() : '';
           const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim() : name.split('/').pop() || name;
           const remoteUrl = typeof body.remoteUrl === 'string' ? body.remoteUrl.trim() : '';
-          if (!name || !remoteUrl) {
-            sendJson(res, 400, { error: 'name and remoteUrl are required' });
-            return;
-          }
-          const saved = await hub.storage.upsertCustomMcpServer({
+          const saved = await hub.upsertCustomMcpServer({
             name,
             title,
-            description: typeof body.description === 'string' ? body.description.trim() : '',
-            version: typeof body.version === 'string' && body.version.trim() ? body.version.trim() : '1.0.0',
+            description: typeof body.description === 'string' ? body.description : undefined,
+            version: typeof body.version === 'string' ? body.version : undefined,
             remoteUrl,
-            transport: typeof body.transport === 'string' && body.transport.trim() ? body.transport.trim() : 'streamable-http',
-            ...(typeof body.category === 'string' && body.category.trim() ? { category: body.category.trim() } : {}),
-            ...(typeof body.owner === 'string' && body.owner.trim() ? { owner: body.owner.trim() } : {}),
-            ...(typeof body.auth === 'string' && body.auth.trim() ? { auth: body.auth.trim() } : {}),
-            ...(typeof body.iconUrl === 'string' && body.iconUrl.trim() ? { iconUrl: body.iconUrl.trim() } : {}),
-            ...(typeof body.websiteUrl === 'string' && body.websiteUrl.trim() ? { websiteUrl: body.websiteUrl.trim() } : {}),
+            transport: typeof body.transport === 'string' ? body.transport : undefined,
+            category: typeof body.category === 'string' ? body.category : undefined,
+            owner: typeof body.owner === 'string' ? body.owner : undefined,
+            auth: typeof body.auth === 'string' ? body.auth : undefined,
+            iconUrl: typeof body.iconUrl === 'string' ? body.iconUrl : undefined,
+            websiteUrl: typeof body.websiteUrl === 'string' ? body.websiteUrl : undefined,
             tags: Array.isArray(body.tags) ? body.tags.map(String).filter(Boolean) : [],
-            createdBy: caller.username,
-          });
-          const isPublic =
-            typeof body.isPublic === 'boolean'
-              ? await hub.setEntityVisibility({
-                  kind: 'mcps',
-                  id: saved.name,
-                  isPublic: body.isPublic,
-                  actor: caller.username,
-                  actorRole: caller.role,
-                })
-              : await hub.isEntityPublic('mcps', saved.name);
-          await hub.storage.recordAudit({
+            isPublic: typeof body.isPublic === 'boolean' ? body.isPublic : undefined,
             actor: caller.username,
             actorRole: caller.role,
-            action: 'mcp.server_added',
-            targetType: 'mcp_server',
-            targetId: saved.name,
-            details: { remoteUrl: saved.remoteUrl, isPublic },
           });
-          sendJson(res, 201, { server: { ...saved, isPublic } });
+          sendJson(res, 201, { server: saved });
           return;
         }
 
@@ -513,23 +466,18 @@ export function createRequestHandler(deps: {
           const serverName = decodeURIComponent(mcpVisMatch[1]);
           if (method === 'GET') {
             if (!caller.canPublish && !(await hub.canAccessMcp(serverName, caller))) {
-              sendJson(res, 403, { error: 'Forbidden: MCP server is restricted to operators and admins' });
-              return;
+              throw new ForbiddenError('MCP server is restricted to operators and admins');
             }
             sendJson(res, 200, { name: serverName, isPublic: await hub.isEntityPublic('mcps', serverName) });
             return;
           }
           if (method === 'PUT') {
-            if (!caller.canPublish) {
-              sendJson(res, 403, { error: 'Updating MCP visibility requires operator or admin role' });
-              return;
-            }
+            requireOperator(caller, 'Updating MCP visibility requires operator or admin role');
             const body = await readJsonBody(req);
-            const isPublic = Boolean(body.isPublic);
             const saved = await hub.setEntityVisibility({
               kind: 'mcps',
               id: serverName,
-              isPublic,
+              isPublic: Boolean(body.isPublic),
               actor: caller.username,
               actorRole: caller.role,
             });
@@ -542,96 +490,45 @@ export function createRequestHandler(deps: {
         if (mcpOverrideMatch) {
           const serverName = decodeURIComponent(mcpOverrideMatch[1]);
           if (method === 'PUT') {
-            if (!caller.canPublish) {
-              sendJson(res, 403, { error: 'Editing MCP catalog metadata requires publisher role' });
-              return;
-            }
+            requireOperator(caller, 'Editing MCP catalog metadata requires publisher role');
             const body = await readJsonBody(req);
-            const saved = await hub.storage.upsertMcpOverride({
+            const saved = await hub.upsertMcpOverride({
               name: serverName,
-              ...(typeof body.title === 'string' && body.title.trim() ? { title: body.title.trim() } : {}),
-              ...(typeof body.description === 'string' ? { description: body.description.trim() } : {}),
-              ...(typeof body.category === 'string' && body.category.trim() ? { category: body.category.trim() } : {}),
-              ...(typeof body.owner === 'string' && body.owner.trim() ? { owner: body.owner.trim() } : {}),
-              ...(Array.isArray(body.tags) ? { tags: body.tags.map(String).filter(Boolean) } : {}),
-              ...(typeof body.notes === 'string' ? { notes: body.notes.trim() } : {}),
-              updatedBy: caller.username,
-              updatedAt: new Date().toISOString(),
-            });
-            await hub.storage.recordAudit({
+              title: typeof body.title === 'string' && body.title.trim() ? body.title.trim() : undefined,
+              description: typeof body.description === 'string' ? body.description.trim() : undefined,
+              category: typeof body.category === 'string' && body.category.trim() ? body.category.trim() : undefined,
+              owner: typeof body.owner === 'string' && body.owner.trim() ? body.owner.trim() : undefined,
+              tags: Array.isArray(body.tags) ? body.tags.map(String).filter(Boolean) : undefined,
+              notes: typeof body.notes === 'string' ? body.notes.trim() : undefined,
               actor: caller.username,
               actorRole: caller.role,
-              action: 'mcp.override_saved',
-              targetType: 'mcp_server',
-              targetId: serverName,
             });
             sendJson(res, 200, { override: saved });
             return;
           }
           if (method === 'DELETE') {
             if (url.searchParams.get('custom') === '1') {
-              if (!caller.isAdmin) {
-                sendJson(res, 403, { error: 'Deleting custom MCP servers requires admin role' });
-                return;
-              }
-              const deleted = await hub.storage.deleteCustomMcpServer(serverName);
-              if (deleted) {
-                await hub.storage.recordAudit({
-                  actor: caller.username,
-                  actorRole: caller.role,
-                  action: 'mcp.server_deleted',
-                  targetType: 'mcp_server',
-                  targetId: serverName,
-                });
-              }
+              requireAdmin(caller, 'Deleting custom MCP servers requires admin role');
+              const deleted = await hub.deleteCustomMcpServer(serverName, caller.username, caller.role);
               sendJson(res, deleted ? 200 : 404, deleted ? { deleted: true } : { error: 'Custom MCP server not found' });
               return;
             }
-            if (!caller.canPublish) {
-              sendJson(res, 403, { error: 'Resetting MCP catalog metadata requires operator or admin role' });
-              return;
-            }
-            const deleted = await hub.storage.deleteMcpOverride(serverName);
-            if (deleted) {
-              await hub.storage.recordAudit({
-                actor: caller.username,
-                actorRole: caller.role,
-                action: 'mcp.override_reset',
-                targetType: 'mcp_server',
-                targetId: serverName,
-              });
-            }
+            requireOperator(caller, 'Resetting MCP catalog metadata requires operator or admin role');
+            const deleted = await hub.deleteMcpOverride(serverName, caller.username, caller.role);
             sendJson(res, deleted ? 200 : 404, deleted ? { deleted: true } : { error: 'Override not found' });
             return;
           }
         }
 
-        if (method === 'GET' && path === '/api/v1/catalog') {
-          const query = url.searchParams.get('q') || undefined;
-          const tag = url.searchParams.get('tag') || undefined;
-          sendJson(res, 200, { skills: await hub.listCatalog({ query, tag }, caller) });
-          return;
-        }
-
-        if (method === 'GET' && path === '/api/v1/plugins') {
-          const query = url.searchParams.get('q') || undefined;
-          sendJson(res, 200, { plugins: await hub.listPlugins({ query }, caller) });
-          return;
-        }
-
         if (method === 'POST' && path === '/api/v1/plugins') {
-          if (!caller.canPublish) {
-            sendJson(res, 403, { error: 'Publishing plugin bundles requires publisher role' });
-            return;
-          }
+          requireOperator(caller, 'Publishing plugin bundles requires publisher role');
           const body = await readJsonBody(req);
           const name = typeof body.name === 'string' ? body.name.trim().toLowerCase() : '';
           const title = typeof body.title === 'string' ? body.title.trim() : name;
           const description = typeof body.description === 'string' ? body.description.trim() : '';
           const skills = Array.isArray(body.skills) ? body.skills.map(String).filter(Boolean) : [];
           if (!name || !description || skills.length === 0) {
-            sendJson(res, 400, { error: 'name, description, and skills[] are required' });
-            return;
+            throw new ValidationError('name, description, and skills[] are required');
           }
           const plugin = await hub.publishPlugin({
             name,
@@ -651,24 +548,17 @@ export function createRequestHandler(deps: {
         if (pluginVisMatch) {
           const pluginName = pluginVisMatch[1];
           if (method === 'GET') {
-            const plugin = await hub.storage.getPlugin(pluginName);
+            const plugin = await hub.getPlugin(pluginName, undefined, caller);
             if (!plugin) {
               sendJson(res, 404, { error: 'Plugin bundle not found' });
-              return;
-            }
-            if (!caller.canPublish && !(await hub.canAccessPlugin(plugin, caller))) {
-              sendJson(res, 403, { error: 'Forbidden: plugin bundle is restricted to operators and admins' });
               return;
             }
             sendJson(res, 200, { name: pluginName, isPublic: await hub.isEntityPublic('plugins', pluginName) });
             return;
           }
           if (method === 'PUT') {
-            if (!caller.canPublish) {
-              sendJson(res, 403, { error: 'Updating plugin visibility requires operator or admin role' });
-              return;
-            }
-            const plugin = await hub.storage.getPlugin(pluginName);
+            requireOperator(caller, 'Updating plugin visibility requires operator or admin role');
+            const plugin = await hub.getPlugin(pluginName, undefined, caller);
             if (!plugin) {
               sendJson(res, 404, { error: 'Plugin bundle not found' });
               return;
@@ -690,24 +580,17 @@ export function createRequestHandler(deps: {
         if (skillVisMatch) {
           const skillName = skillVisMatch[1];
           if (method === 'GET') {
-            const release = await hub.storage.getRelease(skillName);
+            const release = await hub.getRelease(skillName, undefined, caller);
             if (!release) {
               sendJson(res, 404, { error: 'Skill not found' });
-              return;
-            }
-            if (!caller.canPublish && !(await hub.canAccessSkill(skillName, caller))) {
-              sendJson(res, 403, { error: 'Forbidden: skill is restricted to operators and admins' });
               return;
             }
             sendJson(res, 200, { name: skillName, isPublic: await hub.isEntityPublic('skills', skillName) });
             return;
           }
           if (method === 'PUT') {
-            if (!caller.canPublish) {
-              sendJson(res, 403, { error: 'Updating skill visibility requires operator or admin role' });
-              return;
-            }
-            const release = await hub.storage.getRelease(skillName);
+            requireOperator(caller, 'Updating skill visibility requires operator or admin role');
+            const release = await hub.getRelease(skillName, undefined, caller);
             if (!release) {
               sendJson(res, 404, { error: 'Skill not found' });
               return;
@@ -725,94 +608,21 @@ export function createRequestHandler(deps: {
           }
         }
 
-        const verifyPluginMatch = path.match(/^\/api\/v1\/plugins\/([a-z0-9-]+)\/verify$/);
-        if (method === 'GET' && verifyPluginMatch) {
-          const version = url.searchParams.get('version') || undefined;
-          const plugin = await hub.storage.getPlugin(verifyPluginMatch[1], version);
-          if (plugin && !(await hub.canAccessPlugin(plugin, caller))) {
-            sendJson(res, 403, { error: 'Forbidden: plugin bundle is restricted to operators and admins' });
-            return;
-          }
-          const report = await hub.verifyPluginRelease(verifyPluginMatch[1], version);
-          sendJson(res, 200, report);
-          return;
-        }
-
-        const verifySkillMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/verify$/);
-        if (method === 'GET' && verifySkillMatch) {
-          if (!(await hub.canAccessSkill(verifySkillMatch[1], caller))) {
-            sendJson(res, 403, { error: 'Forbidden: skill is restricted to operators and admins' });
-            return;
-          }
-          const version = url.searchParams.get('version') || undefined;
-          const report = await hub.verifySkillRelease(verifySkillMatch[1], version);
-          sendJson(res, 200, report);
-          return;
-        }
-
         const signSkillMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/sign$/);
         if (method === 'POST' && signSkillMatch) {
-          if (!caller.canPublish) {
-            sendJson(res, 403, { error: 'Signing skills requires publisher role' });
-            return;
-          }
+          requireOperator(caller, 'Signing skills requires publisher role');
           const body = await readJsonBody(req).catch(() => ({} as Record<string, unknown>));
           const version = typeof body.version === 'string' ? body.version.trim() : undefined;
-          const result = await hub.signSkillRelease({
-            name: signSkillMatch[1],
-            version,
-            signer: caller.username,
-          });
-          sendJson(res, 200, result);
-          return;
-        }
-
-        const versionsMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/versions$/);
-        if (method === 'GET' && versionsMatch) {
-          if (!(await hub.canAccessSkill(versionsMatch[1], caller))) {
-            sendJson(res, 403, { error: 'Forbidden: skill is restricted to operators and admins' });
-            return;
-          }
-          sendJson(res, 200, { name: versionsMatch[1], versions: await hub.listVersions(versionsMatch[1]) });
-          return;
-        }
-
-        const fileMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/files\/(.+)$/);
-        if (method === 'GET' && fileMatch) {
-          if (!(await hub.canAccessSkill(fileMatch[1], caller))) {
-            sendJson(res, 403, { error: 'Forbidden: skill is restricted to operators and admins' });
-            return;
-          }
-          const version = url.searchParams.get('version') || undefined;
-          const loaded = await hub.readPublishedSkillFile(fileMatch[1], decodeURIComponent(fileMatch[2]), version);
-          if (!loaded) {
-            sendJson(res, 404, { error: 'Skill or file not found' });
-            return;
-          }
-          if (decodeURIComponent(fileMatch[2]) === 'SKILL.md') {
-            hub.recordUsage({ eventType: 'skill_read', skillName: fileMatch[1], client: 'web-or-api' });
-          }
-          const isPublic = await hub.isEntityPublic('skills', fileMatch[1]);
-          sendJson(res, 200, {
-            release: { ...loaded.release, isPublic },
-            files: loaded.files,
-            content: loaded.content.toString('utf8'),
-          });
+          sendJson(res, 200, await hub.signSkillRelease({ name: signSkillMatch[1], version, signer: caller.username }));
           return;
         }
 
         if (method === 'POST' && path === '/api/v1/skills/publish') {
-          if (!caller.canPublish) {
-            sendJson(res, 403, { error: 'Publishing shared skills requires publisher role' });
-            return;
-          }
+          requireOperator(caller, 'Publishing shared skills requires publisher role');
           const body = await readJsonBody(req);
           const files = Array.isArray(body.files) ? (body.files as StoredFileEntry[]) : [];
           const version = typeof body.version === 'string' ? body.version.trim() : '';
-          if (!version || files.length === 0) {
-            sendJson(res, 400, { error: 'version and files[] are required' });
-            return;
-          }
+          if (!version || files.length === 0) throw new ValidationError('version and files[] are required');
           const release = await hub.publishSkill({
             files,
             version,
@@ -849,10 +659,7 @@ export function createRequestHandler(deps: {
 
         const promoteMatch = path.match(/^\/api\/v1\/drafts\/([a-z0-9-]+)\/promote$/);
         if (method === 'POST' && promoteMatch) {
-          if (!caller.canPublish) {
-            sendJson(res, 403, { error: 'Promoting drafts requires publisher role' });
-            return;
-          }
+          requireOperator(caller, 'Promoting drafts requires publisher role');
           const body = await readJsonBody(req);
           const version = typeof body.version === 'string' ? body.version : undefined;
           const release = await hub.promoteDraft({
@@ -879,11 +686,6 @@ export function createRequestHandler(deps: {
           }
         }
 
-        if (method === 'GET' && path === '/api/v1/analytics') {
-          sendJson(res, 200, await hub.getUsageAnalytics());
-          return;
-        }
-
         if (method === 'GET' && path === '/api/v1/audit') {
           const limit = Number.parseInt(url.searchParams.get('limit') || '100', 10) || 100;
           const action = url.searchParams.get('action') || undefined;
@@ -892,12 +694,8 @@ export function createRequestHandler(deps: {
           return;
         }
 
-        // Settings & Service Token management (read: operator/admin, write: admin only)
         if (method === 'GET' && path === '/api/v1/settings') {
-          if (!caller.canPublish) {
-            sendJson(res, 403, { error: 'Viewing hub settings requires operator or admin role' });
-            return;
-          }
+          requireOperator(caller, 'Viewing hub settings requires operator or admin role');
           sendJson(res, 200, {
             settings: await hub.getRuntimeSettings(),
             signingKey: hub.getSigningKeyInfo(),
@@ -914,23 +712,16 @@ export function createRequestHandler(deps: {
         }
 
         if (method === 'PUT' && path === '/api/v1/settings') {
-          if (!caller.isAdmin) {
-            sendJson(res, 403, { error: 'Updating hub settings requires admin role' });
-            return;
-          }
+          requireAdmin(caller, 'Updating hub settings requires admin role');
           const body = await readJsonBody(req);
-          const updated = await hub.updateRuntimeSettings(body as Record<string, unknown>, caller.username);
-          sendJson(res, 200, { settings: updated });
+          sendJson(res, 200, { settings: await hub.updateRuntimeSettings(body as Record<string, unknown>, caller.username) });
           return;
         }
 
         if (method === 'POST' && path === '/api/v1/settings/sign-all') {
-          if (!caller.isAdmin) {
-            sendJson(res, 403, { error: 'Batch signing requires admin role' });
-            return;
-          }
+          requireAdmin(caller, 'Batch signing requires admin role');
           const result = await hub.signAllUnsignedSkills(caller.username);
-          await hub.storage.recordAudit({
+          await hub.governance.recordAudit({
             actor: caller.username,
             actorRole: caller.role,
             action: 'skill.batch_signed',
@@ -943,34 +734,23 @@ export function createRequestHandler(deps: {
         }
 
         if (method === 'POST' && path === '/api/v1/settings/tokens') {
-          if (!caller.isAdmin) {
-            sendJson(res, 403, { error: 'Creating service tokens requires admin role' });
-            return;
-          }
+          requireAdmin(caller, 'Creating service tokens requires admin role');
           const body = await readJsonBody(req);
           const name = typeof body.name === 'string' ? body.name.trim() : '';
           const role = body.role === 'admin' || body.role === 'operator' || body.role === 'viewer' ? body.role : 'operator';
-          if (!name) {
-            sendJson(res, 400, { error: 'Token name is required' });
-            return;
-          }
-          const created = await hub.createServiceToken({ name, role, createdBy: caller.username });
-          sendJson(res, 201, created);
+          if (!name) throw new ValidationError('Token name is required');
+          sendJson(res, 201, await hub.createServiceToken({ name, role, createdBy: caller.username }));
           return;
         }
 
         const tokenDelMatch = path.match(/^\/api\/v1\/settings\/tokens\/([a-zA-Z0-9_-]+)$/);
         if (method === 'DELETE' && tokenDelMatch) {
-          if (!caller.isAdmin) {
-            sendJson(res, 403, { error: 'Revoking service tokens requires admin role' });
-            return;
-          }
+          requireAdmin(caller, 'Revoking service tokens requires admin role');
           const deleted = await hub.revokeServiceToken(tokenDelMatch[1], caller.username);
           sendJson(res, deleted ? 200 : 404, deleted ? { deleted: true } : { error: 'Token not found' });
           return;
         }
 
-        // Promotion / Approval Workflow
         if (method === 'GET' && path === '/api/v1/promotions') {
           const statusFilter = url.searchParams.get('status') as 'pending' | 'approved' | 'rejected' | null;
           const items = await hub.listPromotionRequests({
@@ -995,10 +775,7 @@ export function createRequestHandler(deps: {
         if (method === 'POST' && path === '/api/v1/promotions') {
           const body = await readJsonBody(req);
           const skillName = typeof body.skillName === 'string' ? body.skillName.trim().toLowerCase() : '';
-          if (!skillName) {
-            sendJson(res, 400, { error: 'skillName is required' });
-            return;
-          }
+          if (!skillName) throw new ValidationError('skillName is required');
           const created = await hub.requestPromotion({
             owner: caller.username,
             skillName,
@@ -1012,50 +789,43 @@ export function createRequestHandler(deps: {
 
         const promoApproveMatch = path.match(/^\/api\/v1\/promotions\/(\d+)\/approve$/);
         if (method === 'POST' && promoApproveMatch) {
-          if (!caller.canPublish) {
-            sendJson(res, 403, { error: 'Approving promotions requires operator or admin role' });
-            return;
-          }
+          requireOperator(caller, 'Approving promotions requires operator or admin role');
           const body = await readJsonBody(req).catch(() => ({} as Record<string, unknown>));
-          const result = await hub.approvePromotionRequest({
-            id: Number.parseInt(promoApproveMatch[1], 10),
-            reviewer: caller.username,
-            reviewerRole: caller.role,
-            version: typeof body.version === 'string' ? body.version : undefined,
-            reviewNote: typeof body.reviewNote === 'string' ? body.reviewNote : undefined,
-          });
-          sendJson(res, 200, result);
+          sendJson(
+            res,
+            200,
+            await hub.approvePromotionRequest({
+              id: Number.parseInt(promoApproveMatch[1], 10),
+              reviewer: caller.username,
+              reviewerRole: caller.role,
+              version: typeof body.version === 'string' ? body.version : undefined,
+              reviewNote: typeof body.reviewNote === 'string' ? body.reviewNote : undefined,
+            })
+          );
           return;
         }
 
         const promoRejectMatch = path.match(/^\/api\/v1\/promotions\/(\d+)\/reject$/);
         if (method === 'POST' && promoRejectMatch) {
-          if (!caller.canPublish) {
-            sendJson(res, 403, { error: 'Rejecting promotions requires operator or admin role' });
-            return;
-          }
+          requireOperator(caller, 'Rejecting promotions requires operator or admin role');
           const body = await readJsonBody(req).catch(() => ({} as Record<string, unknown>));
-          const updated = await hub.rejectPromotionRequest({
-            id: Number.parseInt(promoRejectMatch[1], 10),
-            reviewer: caller.username,
-            reviewerRole: caller.role,
-            reviewNote: typeof body.reviewNote === 'string' ? body.reviewNote : undefined,
-          });
-          sendJson(res, 200, { request: updated });
-          return;
-        }
-
-        if (method === 'GET' && path === '/api/v1/agents') {
-          const query = url.searchParams.get('q') || undefined;
-          sendJson(res, 200, { agents: await hub.listAgents({ query }, caller) });
+          sendJson(
+            res,
+            200,
+            {
+              request: await hub.rejectPromotionRequest({
+                id: Number.parseInt(promoRejectMatch[1], 10),
+                reviewer: caller.username,
+                reviewerRole: caller.role,
+                reviewNote: typeof body.reviewNote === 'string' ? body.reviewNote : undefined,
+              }),
+            }
+          );
           return;
         }
 
         if (method === 'POST' && path === '/api/v1/agents') {
-          if (!caller.canPublish) {
-            sendJson(res, 403, { error: 'Registering agents requires operator or admin role' });
-            return;
-          }
+          requireOperator(caller, 'Registering agents requires operator or admin role');
           const body = await readJsonBody(req);
           const agent = await hub.registerAgent({
             id: typeof body.id === 'string' ? body.id : undefined,
@@ -1080,24 +850,17 @@ export function createRequestHandler(deps: {
         if (agentVisMatch) {
           const agentId = agentVisMatch[1];
           if (method === 'GET') {
-            const ag = await hub.getAgent(agentId);
+            const ag = await hub.getAgent(agentId, caller);
             if (!ag) {
               sendJson(res, 404, { error: 'Agent not found' });
-              return;
-            }
-            if (!caller.canPublish && !(await hub.canAccessAgent(agentId, caller))) {
-              sendJson(res, 403, { error: 'Forbidden: agent is restricted to operators and admins' });
               return;
             }
             sendJson(res, 200, { id: agentId, isPublic: Boolean(ag.isPublic) });
             return;
           }
           if (method === 'PUT') {
-            if (!caller.canPublish) {
-              sendJson(res, 403, { error: 'Updating agent visibility requires operator or admin role' });
-              return;
-            }
-            const ag = await hub.getAgent(agentId);
+            requireOperator(caller, 'Updating agent visibility requires operator or admin role');
+            const ag = await hub.getAgent(agentId, caller);
             if (!ag) {
               sendJson(res, 404, { error: 'Agent not found' });
               return;
@@ -1117,78 +880,38 @@ export function createRequestHandler(deps: {
 
         const agentDelMatch = path.match(/^\/api\/v1\/agents\/([a-z0-9-]+)$/);
         if (method === 'DELETE' && agentDelMatch) {
-          if (!caller.isAdmin) {
-            sendJson(res, 403, { error: 'Deleting agents requires admin role' });
-            return;
-          }
+          requireAdmin(caller, 'Deleting agents requires admin role');
           const deleted = await hub.deleteAgent(agentDelMatch[1], caller.username, caller.role);
           sendJson(res, deleted ? 200 : 404, deleted ? { deleted: true } : { error: 'Agent not found' });
           return;
         }
 
-        const authCardMatch = path.match(/^\/api\/v1\/agents\/([a-z0-9-]+)\/agent-card\.json$/);
-        if (method === 'GET' && authCardMatch) {
-          if (!(await hub.canAccessAgent(authCardMatch[1], caller))) {
-            sendJson(res, 403, { error: 'Forbidden: agent is restricted to operators and admins' });
-            return;
-          }
-          const ag = await hub.getAgent(authCardMatch[1]);
-          sendJson(res, ag ? 200 : 404, ag ? ag.agentCard : { error: 'Agent not found' });
+        if (method === 'POST' && skillEvalsMatch) {
+          requireOperator(caller, 'Attaching evaluation records requires operator or admin role');
+          const body = await readJsonBody(req);
+          const category = typeof body.category === 'string' ? body.category.trim() : 'safety';
+          const provider = typeof body.provider === 'string' ? body.provider.trim() : '';
+          const benchmark = typeof body.benchmark === 'string' ? body.benchmark.trim() : '';
+          if (!provider || !benchmark) throw new ValidationError('provider and benchmark are required');
+          const evalRec = await hub.attachSkillEval({
+            name: skillEvalsMatch[1],
+            version: typeof body.version === 'string' ? body.version : undefined,
+            category,
+            provider,
+            benchmark,
+            score: typeof body.score === 'number' ? body.score : body.score != null && body.score !== '' ? Number(body.score) : undefined,
+            passed: body.passed !== false,
+            summary: typeof body.summary === 'string' ? body.summary.trim() : undefined,
+            submittedBy: caller.username,
+            actorRole: caller.role,
+          });
+          sendJson(res, 201, { eval: evalRec });
           return;
-        }
-
-        if (method === 'GET' && path === '/api/v1/graph') {
-          const mcpRes = await listMcpCatalog({ registryUrl: hub.cfg.mcpRegistryUrl, storage: hub.storage, caller }).catch(() => ({ servers: [] }));
-          sendJson(res, 200, await hub.buildDependencyGraph(mcpRes.servers, caller));
-          return;
-        }
-
-        const skillEvalsMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/evals$/);
-        if (skillEvalsMatch) {
-          if (method === 'GET') {
-            if (!(await hub.canAccessSkill(skillEvalsMatch[1], caller))) {
-              sendJson(res, 403, { error: 'Forbidden: skill is restricted to operators and admins' });
-              return;
-            }
-            sendJson(res, 200, { evals: await hub.listSkillEvals(skillEvalsMatch[1]) });
-            return;
-          }
-          if (method === 'POST') {
-            if (!caller.canPublish) {
-              sendJson(res, 403, { error: 'Attaching evaluation records requires operator or admin role' });
-              return;
-            }
-            const body = await readJsonBody(req);
-            const category = typeof body.category === 'string' ? body.category.trim() : 'safety';
-            const provider = typeof body.provider === 'string' ? body.provider.trim() : '';
-            const benchmark = typeof body.benchmark === 'string' ? body.benchmark.trim() : '';
-            if (!provider || !benchmark) {
-              sendJson(res, 400, { error: 'provider and benchmark are required' });
-              return;
-            }
-            const evalRec = await hub.attachSkillEval({
-              name: skillEvalsMatch[1],
-              version: typeof body.version === 'string' ? body.version : undefined,
-              category,
-              provider,
-              benchmark,
-              score: typeof body.score === 'number' ? body.score : body.score != null && body.score !== '' ? Number(body.score) : undefined,
-              passed: body.passed !== false,
-              summary: typeof body.summary === 'string' ? body.summary.trim() : undefined,
-              submittedBy: caller.username,
-              actorRole: caller.role,
-            });
-            sendJson(res, 201, { eval: evalRec });
-            return;
-          }
         }
 
         const depMatch = path.match(/^\/api\/v1\/skills\/([a-z0-9-]+)\/(deprecate|restore)$/);
         if (method === 'POST' && depMatch) {
-          if (!caller.isAdmin) {
-            sendJson(res, 403, { error: 'Deprecating or restoring skills requires admin role' });
-            return;
-          }
+          requireAdmin(caller, 'Deprecating or restoring skills requires admin role');
           const body = await readJsonBody(req).catch(() => ({} as Record<string, unknown>));
           const deprecated = depMatch[2] === 'deprecate';
           const updated = await hub.deprecateSkill({
@@ -1203,7 +926,6 @@ export function createRequestHandler(deps: {
           return;
         }
 
-        // Server-Sent Events for live consumer cache invalidation
         if (method === 'GET' && path === '/api/v1/events') {
           res.writeHead(200, {
             'Content-Type': 'text/event-stream',
@@ -1260,9 +982,12 @@ export function createRequestHandler(deps: {
 
       sendJson(res, 404, { error: 'Not found' });
     } catch (err) {
+      if (err instanceof DomainError) {
+        sendJson(res, err.statusCode, { error: err.message, code: err.code });
+        return;
+      }
       const msg = (err as Error).message || 'Internal error';
-      const status =
-        /Invalid SKILL\.md|failed security lint|required|not found|Unsafe archive/i.test(msg) ? 400 : 500;
+      const status = /Invalid SKILL\.md|failed security lint|Unsafe archive/i.test(msg) ? 400 : 500;
       sendJson(res, status, { error: msg });
     }
   };

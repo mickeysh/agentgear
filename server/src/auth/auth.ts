@@ -71,13 +71,16 @@ export class AuthResolver {
   private discoveryCache: { doc: OidcDiscoveryDoc; expiresAt: number } | null = null;
   private jwksCache: { keys: JwksKey[]; expiresAt: number } | null = null;
   private readonly sessionKey: Buffer;
+  private readonly fetchImpl: typeof fetch;
 
   constructor(
     private readonly cfg: AgentGearConfig,
-    private readonly storage?: StorageProvider
+    private readonly storage?: StorageProvider,
+    opts: { fetchImpl?: typeof fetch } = {}
   ) {
     const seed = cfg.sessionSecret || cfg.serviceTokens[0] || randomBytes(32).toString('hex');
     this.sessionKey = createHash('sha256').update(`agentgear-session:${seed}`).digest();
+    this.fetchImpl = opts.fetchImpl ?? globalThis.fetch.bind(globalThis);
   }
 
   private signPayload(obj: unknown): string {
@@ -163,7 +166,7 @@ export class AuthResolver {
       throw new Error('OIDC_ISSUER is not configured');
     }
     const discoveryUrl = `${this.cfg.oidcIssuer.replace(/\/+$/, '')}/.well-known/openid-configuration`;
-    const discRes = await fetch(discoveryUrl, { signal: AbortSignal.timeout(10_000) });
+    const discRes = await this.fetchImpl(discoveryUrl, { signal: AbortSignal.timeout(10_000) });
     if (!discRes.ok) throw new Error(`OIDC discovery failed (${discRes.status})`);
     const doc = (await discRes.json()) as OidcDiscoveryDoc;
     if (!doc.jwks_uri || !doc.authorization_endpoint || !doc.token_endpoint) {
@@ -178,7 +181,7 @@ export class AuthResolver {
       return this.jwksCache.keys;
     }
     const disc = await this.getDiscovery();
-    const jwksRes = await fetch(disc.jwks_uri, { signal: AbortSignal.timeout(10_000) });
+    const jwksRes = await this.fetchImpl(disc.jwks_uri, { signal: AbortSignal.timeout(10_000) });
     if (!jwksRes.ok) throw new Error(`OIDC JWKS fetch failed (${jwksRes.status})`);
     const jwks = (await jwksRes.json()) as { keys?: JwksKey[] };
     const keys = jwks.keys || [];
@@ -288,7 +291,7 @@ export class AuthResolver {
       form.set('client_secret', this.cfg.oidcClientSecret);
     }
 
-    const tokenRes = await fetch(disc.token_endpoint, {
+    const tokenRes = await this.fetchImpl(disc.token_endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
       body: form.toString(),
