@@ -13,9 +13,9 @@
  * - GET  /marketplace/claude/.claude-plugin/marketplace.json
  * - GET  /marketplace/archives/:digest.tar.gz
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { extname, join, resolve } from 'node:path';
+import { extname, join, resolve, sep } from 'node:path';
 import type { AuthResolver } from '../auth/auth.js';
 import type { AgentGearHubService, HubEvent } from '../hub/service.js';
 import { buildClaudeHttpMarketplace } from '../marketplace/exporter.js';
@@ -92,17 +92,22 @@ export function createRequestHandler(deps: {
       // Static MCP server icons (when ICONS_DIR is mounted)
       if (method === 'GET' && path.startsWith('/icons/') && hub.cfg.iconsDir) {
         const rel = decodeURIComponent(path.slice('/icons/'.length)).replace(/^\/+/, '');
-        const candidate = resolve(hub.cfg.iconsDir, rel);
-        if (candidate.startsWith(resolve(hub.cfg.iconsDir)) && existsSync(candidate) && !candidate.endsWith('/')) {
-          const data = readFileSync(candidate);
-          const mime = MIME_TYPES[extname(candidate).toLowerCase()] || 'application/octet-stream';
-          res.writeHead(200, {
-            'Content-Type': mime,
-            'Content-Length': String(data.length),
-            'Cache-Control': 'public, max-age=3600',
-          });
-          res.end(data);
-          return;
+        const iconsRoot = resolve(hub.cfg.iconsDir);
+        const candidate = resolve(iconsRoot, rel);
+        if (candidate.startsWith(iconsRoot + sep) && !candidate.endsWith('/')) {
+          try {
+            const data = await readFile(candidate);
+            const mime = MIME_TYPES[extname(candidate).toLowerCase()] || 'application/octet-stream';
+            res.writeHead(200, {
+              'Content-Type': mime,
+              'Content-Length': String(data.length),
+              'Cache-Control': 'public, max-age=3600',
+            });
+            res.end(data);
+            return;
+          } catch {
+            // Fall through to 404
+          }
         }
         sendJson(res, 404, { error: 'Icon not found' });
         return;
@@ -1219,15 +1224,33 @@ export function createRequestHandler(deps: {
       }
 
       // Static Web UI serving (if built)
-      if (webDistDir && existsSync(webDistDir)) {
+      if (webDistDir) {
+        const webRoot = resolve(webDistDir);
         const safePath = path === '/' ? 'index.html' : path.replace(/^\/+/, '');
-        const candidate = resolve(webDistDir, safePath);
-        const filePath =
-          candidate.startsWith(resolve(webDistDir)) && existsSync(candidate) && !candidate.endsWith('/')
-            ? candidate
-            : join(webDistDir, 'index.html');
-        if (existsSync(filePath)) {
-          const data = readFileSync(filePath);
+        const candidate = resolve(webRoot, safePath);
+        let filePath: string | null = null;
+        let data: Buffer | null = null;
+
+        if (candidate.startsWith(webRoot + sep) && !candidate.endsWith('/')) {
+          try {
+            data = await readFile(candidate);
+            filePath = candidate;
+          } catch {
+            // Fall back to SPA index.html
+          }
+        }
+
+        if (!data) {
+          const indexPath = join(webRoot, 'index.html');
+          try {
+            data = await readFile(indexPath);
+            filePath = indexPath;
+          } catch {
+            // Web UI not built or missing index.html
+          }
+        }
+
+        if (data && filePath) {
           const mime = MIME_TYPES[extname(filePath)] || 'application/octet-stream';
           res.writeHead(200, { 'Content-Type': mime, 'Content-Length': String(data.length) });
           res.end(data);
