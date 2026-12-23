@@ -10,7 +10,7 @@ import { CliConfigStore } from '../auth/store.js';
 import { executeDeploy, executeRemove } from '../installer/deploy.js';
 import { loadLockfile } from '../installer/lockfile.js';
 import { buildHubMcpSpec, mcpShortKey, toMcpServerSpec } from '../installer/resolver.js';
-import { printFileChanges, signedBadge, visibilityBadge } from '../ui/format.js';
+import { formatVersioned, formatWrappedField, printFileChanges, signedBadge, visibilityBadge } from '../ui/format.js';
 import { isPromptCancelled, searchableMultiSelect } from '../ui/searchable-multiselect.js';
 
 function getActiveClient(overrides?: { url?: string; token?: string }): {
@@ -113,18 +113,16 @@ export async function runStatusCommand(scopeArg?: InstallScope): Promise<number>
     const skillCount = Object.keys(lock.skills).length;
     const lines: string[] = [
       `Hub: ${lock.hubUrl}`,
-      `Agents: ${lock.agents.join(', ') || 'none'}`,
-      `MCP Servers (${mcpCount}): ${Object.keys(lock.mcpServers).join(', ') || 'none'}`,
-      `Plugins (${pluginCount}): ${
-        Object.values(lock.plugins)
-          .map((pl) => `${pl.name}@${pl.version}`)
-          .join(', ') || 'none'
-      }`,
-      `Skills (${skillCount}): ${
-        Object.values(lock.skills)
-          .map((sk) => `${sk.name}@${sk.version}`)
-          .join(', ') || 'none'
-      }`,
+      ...formatWrappedField('Agents', lock.agents),
+      ...formatWrappedField(`MCP Servers (${mcpCount})`, Object.keys(lock.mcpServers)),
+      ...formatWrappedField(
+        `Plugins (${pluginCount})`,
+        Object.values(lock.plugins).map((pl) => formatVersioned(pl.name, pl.version))
+      ),
+      ...formatWrappedField(
+        `Skills (${skillCount})`,
+        Object.values(lock.skills).map((sk) => formatVersioned(sk.name, sk.version))
+      ),
     ];
     p.note(lines.join('\n'), `Managed (${sc})`);
   }

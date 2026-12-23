@@ -15,7 +15,7 @@ import {
   findRecommendedMcpServers,
   toMcpServerSpec,
 } from '../installer/resolver.js';
-import { printFileChanges, signedBadge, visibilityBadge } from '../ui/format.js';
+import { formatVersioned, formatWrappedField, printFileChanges, signedBadge, visibilityBadge } from '../ui/format.js';
 import {
   isPromptCancelled,
   searchableMultiSelect,
@@ -345,11 +345,20 @@ export async function runSetupCommand(args: SetupArgs = {}): Promise<number> {
     (id) => detected.find((d) => d.adapter.id === id)?.adapter.label || id
   );
   const planLines = [
-    `Agents (${selectedAgentLabels.length}): ${selectedAgentLabels.join(', ')}`,
+    ...formatWrappedField(`Agents (${selectedAgentLabels.length})`, selectedAgentLabels),
     `Scope: ${scope}`,
-    `MCP Servers (${finalMcpSpecs.length}): ${finalMcpSpecs.map((m) => m.key).join(', ') || 'none'}`,
-    `Plugins (${chosenPlugins.length}): ${chosenPlugins.map((pl) => `${pl.name}@${pl.version}`).join(', ') || 'none'}`,
-    `Skills (${chosenSkills.length}): ${chosenSkills.map((sk) => `${sk.name}@${sk.version}`).join(', ') || 'none'}`,
+    ...formatWrappedField(
+      `MCP Servers (${finalMcpSpecs.length})`,
+      finalMcpSpecs.map((m) => m.key)
+    ),
+    ...formatWrappedField(
+      `Plugins (${chosenPlugins.length})`,
+      chosenPlugins.map((pl) => formatVersioned(pl.name, pl.version))
+    ),
+    ...formatWrappedField(
+      `Skills (${chosenSkills.length})`,
+      chosenSkills.map((sk) => formatVersioned(sk.name, sk.version))
+    ),
   ];
   p.note(planLines.join('\n'), 'Deployment plan');
 

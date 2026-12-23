@@ -73,7 +73,7 @@ export async function executeDeploy(req: DeployRequest): Promise<DeployResult> {
     for (const [skillName, files] of extracted.skills) {
       names.push(skillName);
       skillPayloads.set(skillName, {
-        version: plugin.version,
+        version: plugin.version || 'latest',
         digest: plugin.digest,
         sourcePlugin: plugin.name,
         files,
