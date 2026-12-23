@@ -291,14 +291,21 @@ export async function runRemoveCommand(opts: {
       })),
       ...Object.keys(lock.plugins).map((k) => ({
         value: `plugin:${k}`,
-        label: `Plugin: ${k} v${lock.plugins[k].version}`,
+        label: `Plugin: ${formatVersioned(k, lock.plugins[k].version)}`,
         hint: `${lock.plugins[k].skills.length} skills`,
       })),
-      ...Object.keys(lock.skills).map((k) => ({
-        value: `skill:${k}`,
-        label: `Skill: ${k} v${lock.skills[k].version}`,
-        hint: lock.skills[k].paths.map((pth) => formatDisplayPath(pth, ctx)).join(', '),
-      })),
+      ...Object.keys(lock.skills).map((k) => {
+        const paths = lock.skills[k].paths;
+        const pathSummary =
+          paths.length <= 1
+            ? paths.map((pth) => formatDisplayPath(pth, ctx)).join('')
+            : `${formatDisplayPath(paths[0], ctx)} +${paths.length - 1} more`;
+        return {
+          value: `skill:${k}`,
+          label: `Skill: ${formatVersioned(k, lock.skills[k].version)}`,
+          hint: pathSummary,
+        };
+      }),
     ];
 
     if (items.length === 0) {

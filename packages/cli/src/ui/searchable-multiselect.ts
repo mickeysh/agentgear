@@ -8,7 +8,36 @@
  *  - Space to toggle, Ctrl+A to toggle all filtered, Esc to clear filter (or cancel if empty)
  */
 import { emitKeypressEvents, type Key } from 'node:readline';
+import { stripVTControlCharacters } from 'node:util';
 import color from 'picocolors';
+
+function fitLineToWidth(line: string, maxCols: number): string {
+  const plain = stripVTControlCharacters(line);
+  if (plain.length <= maxCols) return line;
+  // Walk original string preserving ANSI escapes until visible budget is reached
+  let visible = 0;
+  let out = '';
+  const budget = Math.max(1, maxCols - 1);
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] === '\x1b' && line[i + 1] === '[') {
+      const end = line.indexOf('m', i);
+      if (end !== -1) {
+        out += line.slice(i, end + 1);
+        i = end + 1;
+        continue;
+      }
+    }
+    if (visible >= budget) {
+      out += '…\x1b[0m';
+      break;
+    }
+    out += line[i];
+    visible++;
+    i++;
+  }
+  return out;
+}
 
 export const CANCEL_SYMBOL = Symbol.for('agentgear.cancel');
 
@@ -204,8 +233,10 @@ export async function searchableMultiSelect<T>(
     }
     lines.push(`${color.cyan('└')}`);
 
-    stdout.write(lines.join('\n') + '\n');
-    renderedLines = lines.length;
+    const cols = Math.max(40, (stdout.columns || 80) - 1);
+    const boundedLines = lines.map((l) => fitLineToWidth(l, cols));
+    stdout.write(boundedLines.join('\n') + '\n');
+    renderedLines = boundedLines.length;
   };
 
   return new Promise<T[] | symbol>((resolve) => {
