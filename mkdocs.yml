@@ -68,6 +68,7 @@ nav:
       - Quickstart: getting-started/quickstart.md
       - Configuration & OIDC: getting-started/configuration.md
   - Guides:
+      - AgentGear CLI: guides/cli.md
       - Zero-CLI IDE Integration: guides/ide-integration.md
       - APS v1 Skills & Plugin Bundles: guides/aps-packaging.md
       - Supply-Chain Signing & Evals: guides/supply-chain-signing.md

@@ -12,7 +12,7 @@
 
 **Vendor-neutral, OCI-native Agent Skills, Plugins, MCP & A2A Agent Hub** implementing the [NVIDIA Agent Package Specification (`agent.package/v1`)](https://github.com/NVIDIA/agent-package-spec), the [Agent Skills Specification (`agentskills.io`)](https://agentskills.io/specification), the [Official MCP Registry](https://github.com/modelcontextprotocol/registry), and [A2A AgentCard](https://github.com/google-a2a/A2A).
 
-Store immutable, cryptographically signed skill and multi-skill plugin packages in any OCI 1.1 registry (Harbor, GHCR, ACR, ECR, Zot) and distribute them across **Claude Code, Cursor, VS Code, Grok Build**, and autonomous runtime agents — with **zero custom client CLI required**.
+Store immutable, cryptographically signed skill and multi-skill plugin packages in any OCI 1.1 registry (Harbor, GHCR, ACR, ECR, Zot) and distribute them across **Claude Code, Cursor, Codex CLI, Hermes Agent, Gemini CLI, Antigravity IDE, VS Code, Grok Build**, and autonomous runtime agents — via **zero-CLI Streamable HTTP MCP** or the optional single-file **AgentGear CLI**.
 
 ---
 
@@ -35,6 +35,12 @@ Store immutable, cryptographically signed skill and multi-skill plugin packages 
   - **3-Tier RBAC (`admin`, `operator`, `viewer`)** with OIDC group mapping and instant per-user role overrides.
   - **Public vs Internal Visibility & Bulk Actions:** Every skill, plugin bundle, MCP server, and A2A agent defaults to **Internal** (`admin` & `operator` only) and can be toggled **Public** (open to everyone) individually or in bulk (`POST /api/v1/bulk/visibility`), enforced consistently across REST API, Web UI, `/mcp`, Official MCP Registry (`/v0.1/servers`), and Claude Marketplace.
   - **Promotion Approval Workflow**, **Audit Log**, **Skill Usage & Adoption Analytics**, **External Eval Attestations**, and Admin **Skill Deprecation**.
+
+### Interactive Multi-Agent CLI (`@agentgear/cli`)
+- **Single-File Zero-Dep Distribution:** Bundled into a standalone `agentgear.mjs` executable (Node 22+, served directly by every hub at `/cli/agentgear.mjs` + `/cli/install.sh` and attached to GitHub Releases).
+- **Workstation Auto-Detection & Surgical Config Merging:** Detects and idempotently configures **Claude Code**, **Cursor**, **Codex CLI** (TOML), **Hermes Agent** (comment-preserving YAML), **Gemini CLI**, **Antigravity IDE**, **VS Code**, and **Grok Build** without clobbering unrelated user settings.
+- **Public & Authenticated Access:** Supports anonymous Public catalog access, Browser OIDC SSO loopback login (`/api/v1/auth/cli/start`), and API / Service Tokens (`0600` credential store).
+- **Windowed Searchable Multi-Select:** Live type-to-filter, `Tab` visibility filters (`All | 🌐 Public | 🔒 Internal | ✓ Selected`), plugin-to-skill deduplication, automatic MCP dependency recommendations, pre-apply deployment plan confirmation, and lockfile-backed `status` / `update` / `remove`.
 
 ### Web Console (`@agentgear/web`)
 - **Home KPI Dashboard** (Published Skills, Signed Skills, Plugin Bundles, MCP Servers, Drafts, OCI Registry).
@@ -66,9 +72,19 @@ Open `http://localhost:8090`.
 
 ---
 
-## Connecting Your IDE (Zero CLI)
+## Connecting Your IDE
 
-### Claude Code
+### Option A — AgentGear CLI (Fastest, Multi-Agent)
+Install the standalone CLI directly from your hub (or download `agentgear.mjs` from [GitHub Releases](https://github.com/mickeysh/agentgear/releases/latest)):
+
+```bash
+curl -fsSL https://<your-agentgear-host>/cli/install.sh | sh
+agentgear setup --url https://<your-agentgear-host>
+```
+
+### Option B — Direct Zero-CLI IDE Setup
+
+#### Claude Code
 ```bash
 claude mcp add --transport http agentgear https://<your-agentgear-host>/mcp
 claude plugin marketplace add https://<your-agentgear-host>/marketplace/claude/.claude-plugin/marketplace.json
@@ -169,8 +185,9 @@ helm install agentgear deploy/helm/agentgear \
 
 ```
 packages/core/   Zero-dependency APS v1 skill/plugin packager, Ed25519 DSSE signing, linter, OCI 1.1 client
-server/          Node 26 HTTP API, SQLite WAL / PostgreSQL storage, OIDC PKCE + RBAC, /mcp, /v0.1/servers, Claude marketplace
-web/             React + Vite console (Home, Skills, Bundles, MCPs, A2A Agents, Dependency Graph, Settings)
+packages/cli/    Interactive multi-agent CLI (@agentgear/cli) + standalone single-file agentgear.mjs bundler
+server/          Node 26 HTTP API, SQLite WAL / PostgreSQL storage, OIDC PKCE + CLI loopback SSO + RBAC, /mcp, /v0.1/servers, /cli/*, Claude marketplace
+web/             React + Vite console (Home, Skills, Bundles, MCPs, A2A Agents, Dependency Graph, Connect IDEs, Settings)
 scripts/         CLI helpers for bulk publishing, flat-skill migration, and SQLite -> PostgreSQL migration
 deploy/          Dockerfile (node:26-alpine), docker-compose.yml, unified Helm chart (optional bundled MCP Registry & Postgres)
 ```

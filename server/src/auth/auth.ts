@@ -53,6 +53,23 @@ interface OidcDiscoveryDoc {
 const SESSION_COOKIE = 'ag_session';
 const OIDC_TX_COOKIE = 'ag_oidc_tx';
 const SESSION_TTL_SEC = 12 * 3600;
+const CLI_TOKEN_PREFIX = 'ag_cli_';
+const CLI_TOKEN_TTL_SEC = 24 * 3600;
+
+export function isValidLoopbackCallbackUri(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'http:') return false;
+    if (parsed.hostname !== '127.0.0.1' && parsed.hostname !== 'localhost') return false;
+    if (parsed.username || parsed.password || parsed.hash) return false;
+    const port = Number(parsed.port);
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) return false;
+    if (parsed.pathname !== '/callback') return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function parseCookies(req: IncomingMessage): Record<string, string> {
   const raw = req.headers.cookie || '';
@@ -235,8 +252,38 @@ export class AuthResolver {
     return this.buildIdentity(username, groups, 'oidc');
   }
 
-  /** Begin browser OIDC Authorization Code + PKCE (S256) login redirect. */
-  async startOidcLogin(res: ServerResponse): Promise<void> {
+  /** Mint an HMAC-signed CLI Bearer token (`ag_cli_...`). */
+  mintCliToken(username: string, groups: string[], ttlSec = CLI_TOKEN_TTL_SEC): string {
+    return `${CLI_TOKEN_PREFIX}${this.signPayload({
+      kind: 'cli',
+      username,
+      groups,
+      exp: Math.floor(Date.now() / 1000) + ttlSec,
+    })}`;
+  }
+
+  /** Begin browser OIDC Authorization Code + PKCE (S256) login redirect (web or CLI loopback). */
+  async startOidcLogin(res: ServerResponse, opts?: { cliRedirectUri?: string; cliState?: string }): Promise<void> {
+    if (opts?.cliRedirectUri && !isValidLoopbackCallbackUri(opts.cliRedirectUri)) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Invalid CLI redirect_uri: must be http://127.0.0.1:<port>/callback or http://localhost:<port>/callback' }));
+      return;
+    }
+
+    // In local dev mode, immediately mint a CLI token and redirect back to the CLI loopback server
+    if (opts?.cliRedirectUri && this.cfg.authMode !== 'oidc') {
+      const identity = await this.buildIdentity('dev-user', ['admin'], 'dev');
+      const token = this.mintCliToken(identity.username, identity.groups);
+      const target = new URL(opts.cliRedirectUri);
+      target.searchParams.set('token', token);
+      if (opts.cliState) target.searchParams.set('state', opts.cliState);
+      target.searchParams.set('username', identity.username);
+      target.searchParams.set('role', identity.role);
+      res.writeHead(302, { Location: target.toString() });
+      res.end();
+      return;
+    }
+
     if (!this.cfg.oidcIssuer || !this.cfg.oidcClientId) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'OIDC browser login is not configured (set OIDC_ISSUER and OIDC_CLIENT_ID)' }));
@@ -248,7 +295,12 @@ export class AuthResolver {
     const challenge = createHash('sha256').update(verifier).digest('base64url');
     const redirectUri = `${this.cfg.publicUrl}/api/v1/auth/callback`;
 
-    const txCookie = this.signPayload({ state, verifier, exp: Math.floor(Date.now() / 1000) + 600 });
+    const txCookie = this.signPayload({
+      state,
+      verifier,
+      exp: Math.floor(Date.now() / 1000) + 600,
+      ...(opts?.cliRedirectUri ? { cliRedirectUri: opts.cliRedirectUri, cliState: opts.cliState || '' } : {}),
+    });
     const authUrl = new URL(disc.authorization_endpoint);
     authUrl.searchParams.set('response_type', 'code');
     authUrl.searchParams.set('client_id', this.cfg.oidcClientId);
@@ -263,13 +315,19 @@ export class AuthResolver {
     res.end();
   }
 
-  /** Complete browser OIDC PKCE callback, verify token via JWKS, and issue HttpOnly session cookie. */
+  /** Complete browser OIDC PKCE callback, verify token via JWKS, and issue HttpOnly session cookie or CLI redirect. */
   async handleOidcCallback(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const code = url.searchParams.get('code') || '';
     const state = url.searchParams.get('state') || '';
     const cookies = parseCookies(req);
     const tx = cookies[OIDC_TX_COOKIE]
-      ? this.verifySignedPayload<{ state: string; verifier: string; exp: number }>(cookies[OIDC_TX_COOKIE])
+      ? this.verifySignedPayload<{
+          state: string;
+          verifier: string;
+          exp: number;
+          cliRedirectUri?: string;
+          cliState?: string;
+        }>(cookies[OIDC_TX_COOKIE])
       : null;
 
     if (!code || !tx || tx.state !== state || tx.exp < Math.floor(Date.now() / 1000)) {
@@ -310,6 +368,19 @@ export class AuthResolver {
     if (!identity) {
       res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('OIDC token verification failed.');
+      return;
+    }
+
+    if (tx.cliRedirectUri && isValidLoopbackCallbackUri(tx.cliRedirectUri)) {
+      const cliToken = this.mintCliToken(identity.username, identity.groups);
+      const target = new URL(tx.cliRedirectUri);
+      target.searchParams.set('token', cliToken);
+      if (tx.cliState) target.searchParams.set('state', tx.cliState);
+      target.searchParams.set('username', identity.username);
+      target.searchParams.set('role', identity.role);
+      res.setHeader('Set-Cookie', `${OIDC_TX_COOKIE}=; ${this.cookieAttrs(0)}`);
+      res.writeHead(302, { Location: target.toString() });
+      res.end();
       return;
     }
 
@@ -360,6 +431,32 @@ export class AuthResolver {
         const actAs = String(req.headers['x-act-as'] || `svc:${dbTok.name}`).trim().toLowerCase();
         return this.buildIdentity(actAs, [dbTok.role], 'service', dbTok.role);
       }
+    }
+
+    // 1b. Signed CLI session token (`ag_cli_...`) issued by /api/v1/auth/cli/start
+    if (bearer.startsWith(CLI_TOKEN_PREFIX)) {
+      const rawToken = bearer.slice(CLI_TOKEN_PREFIX.length);
+      const cliSess = this.verifySignedPayload<{
+        kind?: string;
+        username?: string;
+        groups?: string[];
+        exp?: number;
+      }>(rawToken);
+      if (
+        cliSess &&
+        cliSess.kind === 'cli' &&
+        cliSess.username &&
+        Array.isArray(cliSess.groups) &&
+        typeof cliSess.exp === 'number' &&
+        cliSess.exp > Math.floor(Date.now() / 1000)
+      ) {
+        return this.buildIdentity(
+          cliSess.username,
+          cliSess.groups,
+          this.cfg.authMode === 'oidc' ? 'oidc' : 'dev'
+        );
+      }
+      return null;
     }
 
     // 2. OIDC Bearer JWT or HttpOnly browser session cookie

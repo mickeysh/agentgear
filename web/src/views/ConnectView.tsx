@@ -11,8 +11,11 @@ interface ConnectViewProps {
 }
 
 export function ConnectView({ origin, info, sampleSkill, sampleMcp, copiedKey, onCopy }: ConnectViewProps) {
-  const [connectTab, setConnectTab] = useState<'claude' | 'cursor' | 'vscode' | 'grok' | 'registry' | 'oci'>('claude');
+  const [connectTab, setConnectTab] = useState<'cli' | 'claude' | 'cursor' | 'vscode' | 'grok' | 'registry' | 'oci'>('cli');
 
+  const cliInstallCmd = `curl -fsSL ${origin}/cli/install.sh | sh`;
+  const cliSetupCmd = `agentgear setup --url ${origin}`;
+  const cliManageCmd = `agentgear status\nagentgear update\nagentgear search ${sampleSkill}\nagentgear remove`;
   const mcpUrl = `${origin}/mcp`;
   const mcpRegistryEndpoint = `${origin}/v0.1/servers`;
   const marketplaceUrl = `${origin}/marketplace/claude/.claude-plugin/marketplace.json`;
@@ -80,6 +83,7 @@ export function ConnectView({ origin, info, sampleSkill, sampleMcp, copiedKey, o
 
       <div className="connect-tabs" role="tablist">
         {[
+          { id: 'cli', label: 'AgentGear CLI' },
           { id: 'claude', label: 'Claude Code' },
           { id: 'cursor', label: 'Cursor' },
           { id: 'vscode', label: 'VS Code' },
@@ -98,6 +102,59 @@ export function ConnectView({ origin, info, sampleSkill, sampleMcp, copiedKey, o
           </button>
         ))}
       </div>
+
+      {connectTab === 'cli' && (
+        <section className="connect-panel">
+          <div className="connect-panel-head">
+            <div>
+              <h3 className="connect-panel-title">AgentGear CLI</h3>
+              <p className="connect-panel-sub">
+                Auto-detects installed coding agents (Claude Code, Cursor, Codex CLI, Hermes Agent, Gemini CLI, Antigravity IDE, VS Code, Grok Build) and deploys MCP servers, plugin bundles, and skills interactively — supporting Public, Browser SSO, and API Token access.
+              </p>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span className="pill ok">Node 22+ · Single File</span>
+              <a
+                href="/cli/agentgear.mjs"
+                download="agentgear.mjs"
+                className="btn primary"
+                style={{ textDecoration: 'none' }}
+              >
+                Download CLI
+              </a>
+            </div>
+          </div>
+          <div className="connect-steps">
+            <div className="connect-step">
+              <div className="step-num">1</div>
+              <div className="step-body">
+                <h4 className="step-title">Install on your workstation (1-line installer)</h4>
+                <p className="step-desc">
+                  Downloads the standalone <code className="md-inline-code">agentgear</code> CLI directly from this hub into <code className="md-inline-code">~/.local/bin/agentgear</code> (no external package registry required). Or click <strong>Download CLI</strong> above to save <code className="md-inline-code">agentgear.mjs</code> directly.
+                </p>
+                {renderSnippet('cli-install', 'Terminal', cliInstallCmd)}
+              </div>
+            </div>
+            <div className="connect-step">
+              <div className="step-num">2</div>
+              <div className="step-body">
+                <h4 className="step-title">Run the interactive setup wizard</h4>
+                <p className="step-desc">
+                  Detects your coding agents, signs in via Browser SSO (or uses public / API token access), lets you search &amp; pick MCP servers, plugin bundles, and skills, resolves dependencies, and confirms your deployment plan before writing configs.
+                </p>
+                {renderSnippet('cli-setup', 'Terminal', cliSetupCmd)}
+              </div>
+            </div>
+            <div className="connect-step">
+              <div className="step-num">3</div>
+              <div className="step-body">
+                <h4 className="step-title">Inspect, update, search, or cleanly remove anytime</h4>
+                {renderSnippet('cli-manage', 'Terminal', cliManageCmd)}
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
 
       {connectTab === 'claude' && (
         <section className="connect-panel">

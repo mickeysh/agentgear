@@ -1,6 +1,6 @@
 {
   "name": "@agentgear/core",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "NVIDIA Agent Package Specification (agent.package/v1) packager, validator, linter, OCI Distribution v2 client, and content-addressed local inventory store.",
   "license": "Apache-2.0",
   "type": "module",

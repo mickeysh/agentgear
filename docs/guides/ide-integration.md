@@ -1,6 +1,9 @@
 # Zero-CLI IDE Integration
 
-AgentGear requires **zero custom client CLI** on developer machines. Every supported IDE connects using its built-in **Streamable HTTP MCP** transport (with OAuth 2.1 + PKCE SSO) or native plugin marketplace.
+AgentGear requires **zero custom client CLI** on developer machines — every supported IDE connects using its built-in **Streamable HTTP MCP** transport (with OAuth 2.1 + PKCE SSO) or native plugin marketplace.
+
+!!! tip "Want automated multi-IDE setup?"
+    If you prefer a single interactive wizard that auto-detects all installed coding agents (Claude Code, Cursor, Codex CLI, Hermes Agent, Gemini CLI, Antigravity IDE, VS Code, Grok Build) and deploys MCPs, plugin bundles, and skills in one step, see the **[AgentGear CLI Guide](cli.md)**.
 
 === "Claude Code"
 

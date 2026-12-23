@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import test from 'node:test';
-import { AuthResolver } from '../src/auth/auth.js';
+import { AuthResolver, isValidLoopbackCallbackUri } from '../src/auth/auth.js';
 import { loadConfig } from '../src/config.js';
 import { SqliteStorageProvider } from '../src/storage/sqlite.js';
 
@@ -128,6 +128,23 @@ test('AuthResolver: OIDC JWT verification via injected fetchImpl, service tokens
     assert.equal(svcCaller?.username, 'svc:ci-runner');
     assert.equal(svcCaller?.role, 'operator');
     assert.equal(svcCaller?.canPublish, true);
+
+    // 6. CLI loopback callback validation & signed CLI token (`ag_cli_...`)
+    assert.equal(isValidLoopbackCallbackUri('http://127.0.0.1:41234/callback'), true);
+    assert.equal(isValidLoopbackCallbackUri('http://localhost:8765/callback'), true);
+    assert.equal(isValidLoopbackCallbackUri('https://evil.example.com/callback'), false);
+    assert.equal(isValidLoopbackCallbackUri('http://127.0.0.1:80/callback'), false);
+    assert.equal(isValidLoopbackCallbackUri('http://127.0.0.1:41234/other'), false);
+
+    const cliTok = auth.mintCliToken('dana', ['operators'], 300);
+    assert.equal(cliTok.startsWith('ag_cli_'), true);
+    const cliCaller = await auth.resolve(makeReq({ authorization: `Bearer ${cliTok}` }));
+    assert.equal(cliCaller?.username, 'dana');
+    assert.equal(cliCaller?.role, 'operator');
+    assert.equal(cliCaller?.canPublish, true);
+
+    const expiredCliTok = auth.mintCliToken('dana', ['admins'], -10);
+    assert.equal(await auth.resolve(makeReq({ authorization: `Bearer ${expiredCliTok}` })), null);
   } finally {
     await storage.close();
   }

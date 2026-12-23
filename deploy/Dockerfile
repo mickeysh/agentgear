@@ -3,12 +3,15 @@ WORKDIR /app
 
 COPY package.json tsconfig.base.json ./
 COPY packages/core/package.json packages/core/tsconfig.json ./packages/core/
+COPY packages/cli/package.json packages/cli/tsconfig.json ./packages/cli/
 COPY server/package.json server/tsconfig.json ./server/
 COPY web/package.json web/tsconfig.json ./web/
 
 RUN npm install
 
 COPY packages/core/src ./packages/core/src
+COPY packages/cli/src ./packages/cli/src
+COPY packages/cli/scripts ./packages/cli/scripts
 COPY server/src ./server/src
 COPY web ./web
 
@@ -24,6 +27,7 @@ COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/packages/core/package.json ./packages/core/
 COPY --from=build /app/packages/core/dist ./packages/core/dist
+COPY --from=build /app/packages/cli/dist/agentgear.mjs ./packages/cli/dist/agentgear.mjs
 COPY --from=build /app/server/package.json ./server/
 COPY --from=build /app/server/dist ./server/dist
 COPY --from=build /app/web/dist ./web/dist

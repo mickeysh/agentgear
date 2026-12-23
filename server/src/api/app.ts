@@ -82,8 +82,9 @@ export function createRequestHandler(opts: {
   hub: AgentGearHubService;
   auth: AuthResolver;
   webDistDir?: string;
+  cliBundlePath?: string;
 }): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
-  const { hub, auth, webDistDir } = opts;
+  const { hub, auth, webDistDir, cliBundlePath } = opts;
 
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     try {
@@ -102,7 +103,69 @@ export function createRequestHandler(opts: {
       }
 
       if (method === 'GET' && path === '/healthz') {
-        sendJson(res, 200, { ok: true, service: 'agentgear', version: '0.2.0' });
+        sendJson(res, 200, { ok: true, service: 'agentgear', version: '0.3.0' });
+        return;
+      }
+
+      // Downloadable standalone AgentGear CLI bundle & 1-line POSIX installer
+      if (method === 'GET' && path === '/cli/agentgear.mjs') {
+        if (!cliBundlePath) {
+          sendJson(res, 404, { error: 'CLI bundle not available on this server' });
+          return;
+        }
+        try {
+          const data = await readFile(cliBundlePath);
+          res.writeHead(200, {
+            'Content-Type': 'application/javascript; charset=utf-8',
+            'Content-Disposition': 'attachment; filename="agentgear.mjs"',
+            'Content-Length': String(data.length),
+            'Cache-Control': 'public, max-age=300',
+          });
+          res.end(data);
+        } catch {
+          sendJson(res, 404, { error: 'CLI bundle not built' });
+        }
+        return;
+      }
+
+      if (method === 'GET' && path === '/cli/install.sh') {
+        const base = hub.cfg.publicUrl.replace(/\/+$/, '');
+        const script = [
+          '#!/usr/bin/env sh',
+          'set -eu',
+          '',
+          'if ! command -v node >/dev/null 2>&1; then',
+          '  echo "Error: Node.js (>= 22) is required to run agentgear." >&2',
+          '  exit 1',
+          'fi',
+          '',
+          'INSTALL_DIR="${AGENTGEAR_INSTALL_DIR:-$HOME/.local/bin}"',
+          'mkdir -p "$INSTALL_DIR"',
+          'TARGET="$INSTALL_DIR/agentgear"',
+          '',
+          `echo "Downloading AgentGear CLI from ${base}/cli/agentgear.mjs..."`,
+          `curl -fsSL "${base}/cli/agentgear.mjs" -o "$TARGET"`,
+          'chmod +x "$TARGET"',
+          '',
+          'echo "Installed agentgear -> $TARGET"',
+          'case ":$PATH:" in',
+          '  *":$INSTALL_DIR:"*) ;;',
+          '  *)',
+          '    echo ""',
+          '    echo "Note: $INSTALL_DIR is not currently on your PATH. Add it with:"',
+          '    echo "  export PATH=\\"$INSTALL_DIR:\\$PATH\\""',
+          '    ;;',
+          'esac',
+          'echo ""',
+          `echo "Next: run 'agentgear setup --url ${base}'"`,
+          '',
+        ].join('\n');
+        res.writeHead(200, {
+          'Content-Type': 'text/x-shellscript; charset=utf-8',
+          'Content-Length': String(Buffer.byteLength(script)),
+          'Cache-Control': 'public, max-age=300',
+        });
+        res.end(script);
         return;
       }
 
@@ -237,9 +300,15 @@ export function createRequestHandler(opts: {
         return;
       }
 
-      // Browser OIDC PKCE login / callback / logout
+      // Browser OIDC PKCE login / CLI loopback login / callback / logout
       if (method === 'GET' && path === '/api/v1/auth/login') {
         await auth.startOidcLogin(res);
+        return;
+      }
+      if (method === 'GET' && path === '/api/v1/auth/cli/start') {
+        const cliRedirectUri = url.searchParams.get('redirect_uri') || '';
+        const cliState = url.searchParams.get('state') || '';
+        await auth.startOidcLogin(res, { cliRedirectUri, cliState });
         return;
       }
       if (method === 'GET' && path === '/api/v1/auth/callback') {
@@ -271,7 +340,7 @@ export function createRequestHandler(opts: {
       if (method === 'GET' && path === '/api/v1/info') {
         sendJson(res, 200, {
           service: 'agentgear',
-          version: '0.2.0',
+          version: '0.3.0',
           publicUrl: hub.cfg.publicUrl,
           ociRegistry: hub.cfg.ociRegistry,
           ociRepoPrefix: hub.cfg.ociRepoPrefix,

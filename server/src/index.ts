@@ -31,8 +31,9 @@ async function main() {
 
   const __dirname = dirname(fileURLToPath(import.meta.url));
   const webDistDir = resolve(__dirname, '../../../web/dist');
+  const cliBundlePath = resolve(__dirname, '../../../packages/cli/dist/agentgear.mjs');
 
-  const handler = createRequestHandler({ hub, auth, webDistDir });
+  const handler = createRequestHandler({ hub, auth, webDistDir, cliBundlePath });
   const server = createServer((req, res) => {
     void handler(req, res);
   });

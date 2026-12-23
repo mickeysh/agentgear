@@ -1,6 +1,6 @@
 {
   "name": "@agentgear/server",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "agentgear Hub REST + SSE API, built-in Streamable HTTP MCP Server, and Native IDE Marketplace Exporter.",
   "license": "Apache-2.0",
@@ -12,7 +12,7 @@
     "test": "tsc && node --test dist/tests/*.test.js"
   },
   "dependencies": {
-    "@agentgear/core": "0.2.0",
+    "@agentgear/core": "0.3.0",
     "pg": "^8.23.1"
   },
   "devDependencies": {
