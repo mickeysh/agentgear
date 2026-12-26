@@ -39,16 +39,11 @@ export function TagFilterBar({
   if (tags.length === 0) return null;
 
   return (
-    <div className="filter-bar" style={{ alignItems: 'flex-start', flexWrap: 'nowrap', gap: 10 }}>
+    <div className="tag-strip">
       <div
         ref={listRef}
+        className="tag-strip-list"
         style={{
-          display: 'flex',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: 7,
-          flex: 1,
-          minWidth: 0,
           maxHeight: expanded ? undefined : TWO_ROW_MAX_HEIGHT,
           overflow: 'hidden',
         }}

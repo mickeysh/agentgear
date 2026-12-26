@@ -30,6 +30,7 @@ import {
   type UsageAnalytics,
 } from './GovernanceViews';
 import { BulkActionBar } from './BulkActionBar';
+import { CommandPalette } from './components/CommandPalette';
 import { SkillDiff } from './SkillDiff';
 import { SkillMarkdown } from './SkillMarkdown';
 import { TagFilterBar } from './TagFilterBar';
@@ -79,7 +80,12 @@ export function App() {
   const client = useMemo(() => createHubClient(() => tokenRef.current), []);
 
   // Per-page search & filter states
+  const [cmdkOpen, setCmdkOpen] = useState(false);
   const [skillQuery, setSkillQuery] = useState('');
+  const [skillVisFilter, setSkillVisFilter] = useState<'all' | 'public' | 'internal'>('all');
+  const [skillViewMode, setSkillViewMode] = useState<'grid' | 'list'>(() =>
+    localStorage.getItem('ag_skill_view') === 'list' ? 'list' : 'grid'
+  );
   const [mcpFilter, setMcpFilter] = useState<string>('');
   const [skillTagFilter, setSkillTagFilter] = useState<string>('');
   const [mcpQuery, setMcpQuery] = useState('');
@@ -182,23 +188,23 @@ export function App() {
   }, [sidebarCollapsed]);
 
   useEffect(() => {
+    localStorage.setItem('ag_skill_view', skillViewMode);
+  }, [skillViewMode]);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        if (nav === 'mcp') mcpSearchRef.current?.focus();
-        else if (nav === 'catalog') skillSearchRef.current?.focus();
-        else {
-          setNav('catalog');
-          setTimeout(() => skillSearchRef.current?.focus(), 0);
-        }
+        setCmdkOpen((open) => !open);
       } else if (e.key === 'Escape') {
+        setCmdkOpen(false);
         setSelected(null);
         setSelectedMcp(null);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [nav]);
+  }, []);
 
   // Targeted resource refresh helpers (avoids 12-request blasts on every mutation)
   const refreshSkills = async () => {
@@ -644,13 +650,15 @@ export function App() {
   const filteredCatalog = useMemo(() => {
     const q = skillQuery.trim().toLowerCase();
     return catalog.filter((s) => {
+      if (skillVisFilter === 'public' && !s.isPublic) return false;
+      if (skillVisFilter === 'internal' && s.isPublic) return false;
       if (mcpFilter && !s.mcpServers.includes(mcpFilter)) return false;
       if (skillTagFilter && !s.tags.includes(skillTagFilter)) return false;
       if (!q) return true;
       const hay = `${s.name} ${s.title} ${s.description} ${s.tags.join(' ')} ${s.mcpServers.join(' ')}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [catalog, skillQuery, mcpFilter, skillTagFilter]);
+  }, [catalog, skillQuery, skillVisFilter, mcpFilter, skillTagFilter]);
 
   const allPluginTags = useMemo(() => {
     const counts = new Map<string, number>();
@@ -969,6 +977,16 @@ export function App() {
           </button>
         </div>
 
+        <button
+          type="button"
+          className="cmdk-trigger"
+          onClick={() => setCmdkOpen(true)}
+          title="Open Command Palette (⌘K)"
+        >
+          <span>Search skills, MCPs, plugins, agents…</span>
+          <kbd>⌘K</kbd>
+        </button>
+
         <div className="topnav-actions">
           <button
             className="btn secondary"
@@ -1195,131 +1213,263 @@ export function App() {
 
           {nav === 'home' && (
             <>
+              <section className="home-hero">
+                <div style={{ minWidth: 0 }}>
+                  <div className="home-status-pill">
+                    <span className="kpi-dot" style={{ background: 'var(--ag-ok)' }} />
+                    <span>
+                      Hub Online · {info?.oidcLoginEnabled ? 'OIDC SSO' : 'Local Auth'} ·{' '}
+                      {catalog.filter((s) => s.isPublic).length} Public /{' '}
+                      {catalog.filter((s) => !s.isPublic).length} Internal Skills
+                    </span>
+                  </div>
+                  <h1 className="page-title">AgentGear Package Hub</h1>
+                  <p className="page-sub">
+                    Deploy verified APS v1 skills, MCP servers, and plugin bundles across 8 coding agents in one command.
+                  </p>
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
+                  <div className="home-cli-pill">
+                    <span>curl -fsSL {origin}/cli/install.sh | sh</span>
+                    <button
+                      type="button"
+                      className="snippet-copy"
+                      onClick={() => copyText('home-cli', `curl -fsSL ${origin}/cli/install.sh | sh`)}
+                    >
+                      {copiedKey === 'home-cli' ? 'Copied ✓' : 'Copy'}
+                    </button>
+                  </div>
+                  <button type="button" className="btn" onClick={() => setNav('connect')}>
+                    Connect CLI &amp; IDEs
+                  </button>
+                </div>
+              </section>
+
               <div className="kpi-strip">
-                <div className="kpi">
-                  <div className="kpi-label">Published Skills</div>
+                <div className="kpi clickable" style={{ cursor: 'pointer' }} onClick={() => setNav('catalog')}>
+                  <div className="kpi-head">
+                    <span className="kpi-label">Published Skills</span>
+                    <span className="kpi-dot" style={{ background: 'var(--ag-skill)' }} />
+                  </div>
                   <div className="kpi-value">{catalog.length}</div>
-                  <div className="kpi-sub">Immutable APS v1 OCI artifacts</div>
+                  <div className="kpi-sub">
+                    {catalog.filter((s) => s.isPublic).length} public · {catalog.filter((s) => !s.isPublic).length} internal
+                  </div>
                 </div>
-                <div className="kpi">
-                  <div className="kpi-label">MCP Servers</div>
+                <div className="kpi clickable" style={{ cursor: 'pointer' }} onClick={() => setNav('mcp')}>
+                  <div className="kpi-head">
+                    <span className="kpi-label">MCP Servers</span>
+                    <span className="kpi-dot" style={{ background: 'var(--ag-mcp)' }} />
+                  </div>
                   <div className="kpi-value">{mcpCatalog.length}</div>
-                  <div className="kpi-sub" title={info?.mcpRegistryUrl || ''}>
-                    {info?.mcpRegistryUrl?.replace(/^https?:\/\//, '') || 'Not configured'}
+                  <div className="kpi-sub">Official MCP Registry v0.1 API</div>
+                </div>
+                <div className="kpi clickable" style={{ cursor: 'pointer' }} onClick={() => setNav('plugins')}>
+                  <div className="kpi-head">
+                    <span className="kpi-label">Plugin Bundles</span>
+                    <span className="kpi-dot" style={{ background: 'var(--ag-bundle)' }} />
                   </div>
-                </div>
-                <div className="kpi">
-                  <div className="kpi-label">OCI Registry</div>
-                  <div className="kpi-value" style={{ fontSize: 14, marginTop: 6 }} title={info?.ociRegistry}>
-                    {info?.ociRegistry || '—'}
-                  </div>
-                  <div className="kpi-sub">Project: {info?.ociRepoPrefix || 'skills'}</div>
-                </div>
-                <div className="kpi">
-                  <div className="kpi-label">My Drafts</div>
-                  <div className="kpi-value">{drafts.length}</div>
-                  <div className="kpi-sub">{me ? `Signed in as ${me.username}` : 'Sign in with SSO to view'}</div>
-                </div>
-                <div className="kpi">
-                  <div className="kpi-label">Plugin Bundles</div>
                   <div className="kpi-value">{plugins.length}</div>
-                  <div className="kpi-sub">Multi-skill APS plugin.v1 packs</div>
+                  <div className="kpi-sub">APS plugin.v1 · auto .mcp.json</div>
                 </div>
                 <div className="kpi">
-                  <div className="kpi-label">Signed Skills</div>
-                  <div className="kpi-value">{catalog.filter((s) => s.signatureDigest).length} / {catalog.length}</div>
+                  <div className="kpi-head">
+                    <span className="kpi-label">Signed Skills</span>
+                    <span className="kpi-dot" style={{ background: 'var(--ag-ok)' }} />
+                  </div>
+                  <div className="kpi-value">
+                    {catalog.length > 0
+                      ? `${Math.round((catalog.filter((s) => s.signatureDigest).length / catalog.length) * 100)}%`
+                      : '—'}
+                  </div>
                   <div className="kpi-sub" title={info?.signingKeyId || ''}>
-                    Ed25519 · OCI 1.1 Referrers
+                    {catalog.filter((s) => s.signatureDigest).length} / {catalog.length} Ed25519 verified
                   </div>
                 </div>
               </div>
 
-              <div className="skill-grid" style={{ marginBottom: 20 }}>
-                <article className="card clickable" onClick={() => setNav('catalog')}>
-                  <div className="card-head">
-                    <h3 className="card-title">Browse Skill Catalog</h3>
-                    <span className="pill skill">{catalog.length} skills</span>
+              <div className="workbench-grid">
+                <section className="workbench-panel">
+                  <div className="workbench-panel-head">
+                    <h2 className="workbench-panel-title">Catalog Highlights</h2>
+                    <button
+                      type="button"
+                      className="snippet-copy"
+                      onClick={() => setNav('catalog')}
+                    >
+                      Browse all →
+                    </button>
                   </div>
-                  <div className="card-body">
-                    <p className="desc">
-                      Explore verified Agent Skills packaged as immutable NVIDIA APS v1 OCI artifacts, inspect full
-                      SKILL.md playbooks, and diff historical revisions.
-                    </p>
+                  <div>
+                    {catalog.slice(0, 6).map((s) => (
+                      <div
+                        key={s.name}
+                        className="recent-row"
+                        onClick={() => {
+                          setNav('catalog');
+                          void openSkill(s);
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
+                          <span
+                            className="cmdk-badge"
+                            style={{ background: 'rgba(92, 200, 255, 0.14)', color: 'var(--ag-skill)' }}
+                          >
+                            SKILL
+                          </span>
+                          <span style={{ fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {s.title}
+                          </span>
+                          <span className="mono" style={{ fontSize: 11, color: 'var(--ag-ink-3)' }}>
+                            v{s.latestVersion}
+                          </span>
+                        </div>
+                        <span
+                          style={{
+                            fontSize: 11.5,
+                            flexShrink: 0,
+                            color: s.isPublic ? 'var(--ag-ok)' : 'var(--ag-warn)',
+                          }}
+                        >
+                          {s.signatureDigest ? '✓ Signed · ' : ''}
+                          {s.isPublic ? 'Public' : 'Internal'}
+                        </span>
+                      </div>
+                    ))}
+                    {catalog.length === 0 && (
+                      <div style={{ fontSize: 12.5, color: 'var(--ag-ink-3)', padding: '8px 0' }}>
+                        No skills published yet. Open My Drafts &amp; Editor to publish your first APS v1 skill.
+                      </div>
+                    )}
                   </div>
-                </article>
+                </section>
 
-                <article className="card clickable" onClick={() => setNav('mcp')}>
-                  <div className="card-head">
-                    <h3 className="card-title">Explore MCP Catalog</h3>
-                    <span className="pill mcp">{mcpCatalog.length} servers</span>
+                <section className="workbench-panel">
+                  <div className="workbench-panel-head">
+                    <h2 className="workbench-panel-title">Hub Endpoints</h2>
+                    <button type="button" className="snippet-copy" onClick={() => setNav('drafts')}>
+                      Drafts ({drafts.length})
+                    </button>
                   </div>
-                  <div className="card-body">
-                    <p className="desc">
-                      Browse federated Official MCP Registry servers with icons, linked skills, endpoint URLs, and
-                      editable catalog metadata overlays.
-                    </p>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 12 }}>
+                    <div>
+                      <div style={{ color: 'var(--ag-ink-3)', fontSize: 11 }}>OCI Skill Registry</div>
+                      <div className="mono" style={{ color: 'var(--ag-ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={info?.ociRegistry}>
+                        {info?.ociRegistry || '—'}/{info?.ociRepoPrefix || 'skills'}
+                      </div>
+                    </div>
+                    <div>
+                      <div style={{ color: 'var(--ag-ink-3)', fontSize: 11 }}>MCP Streamable HTTP</div>
+                      <div className="mono" style={{ color: 'var(--ag-accent)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={`${origin}/mcp`}>
+                        {origin}/mcp
+                      </div>
+                    </div>
+                    <div>
+                      <div style={{ color: 'var(--ag-ink-3)', fontSize: 11 }}>Official MCP Registry API</div>
+                      <div className="mono" style={{ color: 'var(--ag-ink-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={`${origin}/v0.1/servers`}>
+                        {origin}/v0.1/servers
+                      </div>
+                    </div>
+                    <div>
+                      <div style={{ color: 'var(--ag-ink-3)', fontSize: 11 }}>A2A Agents &amp; Dependency Graph</div>
+                      <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+                        <button type="button" className="snippet-copy" onClick={() => setNav('agents')}>
+                          {agents.length} Agents
+                        </button>
+                        <button type="button" className="snippet-copy" onClick={() => setNav('graph')}>
+                          Open BOM Graph
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                </article>
-
-                <article className="card clickable" onClick={() => setNav('connect')}>
-                  <div className="card-head">
-                    <h3 className="card-title">Connect Agents & IDEs</h3>
-                    <span className="pill">Zero CLI</span>
-                  </div>
-                  <div className="card-body">
-                    <p className="desc">
-                      Connect Claude Code, VS Code, Cursor, Grok Build, and runtime agents via the built-in Streamable HTTP
-                      MCP server or native IDE marketplace.
-                    </p>
-                  </div>
-                </article>
+                </section>
               </div>
             </>
           )}
 
           {nav === 'catalog' && (
             <>
-              <div className="page-search-row">
+              <div className="page-head">
+                <div>
+                  <h1 className="page-title">Skill Catalog</h1>
+                  <p className="page-sub">
+                    Immutable APS v1 OCI skill packages with Ed25519 DSSE signing and revision diffs.
+                  </p>
+                </div>
+                <div className="page-head-actions">
+                  <div className="segmented" role="group" aria-label="View layout">
+                    <button
+                      type="button"
+                      className={`segmented-btn ${skillViewMode === 'grid' ? 'active' : ''}`}
+                      onClick={() => setSkillViewMode('grid')}
+                    >
+                      Grid
+                    </button>
+                    <button
+                      type="button"
+                      className={`segmented-btn ${skillViewMode === 'list' ? 'active' : ''}`}
+                      onClick={() => setSkillViewMode('list')}
+                    >
+                      List
+                    </button>
+                  </div>
+                  <button type="button" className="btn" onClick={() => setNav('drafts')}>
+                    + New Draft
+                  </button>
+                </div>
+              </div>
+
+              <div className="catalog-toolbar">
                 <div className="page-search-wrap">
                   <input
                     ref={skillSearchRef}
-                    placeholder="Search skills by name, title, description, tag, or MCP server..."
+                    placeholder="Filter skills by name, title, description, tag, or MCP server..."
                     value={skillQuery}
                     onChange={(e) => setSkillQuery(e.target.value)}
                   />
                   <kbd>⌘K</kbd>
                 </div>
-                <span className="pill">
-                  {filteredCatalog.length} of {catalog.length}
-                </span>
-              </div>
 
-              {allMcpServers.length > 0 && (
-                <div className="filter-bar">
-                  <span className="filter-label">Filter by MCP:</span>
-                  <button
-                    className={`filter-pill ${mcpFilter === '' ? 'active' : ''}`}
-                    onClick={() => setMcpFilter('')}
-                  >
-                    All ({catalog.length})
-                  </button>
-                  {allMcpServers.map(([srv, count]) => (
+                <div className="segmented" role="group" aria-label="Visibility filter">
+                  {(['all', 'public', 'internal'] as const).map((v) => (
                     <button
-                      key={srv}
-                      className={`filter-pill mono ${mcpFilter === srv ? 'active' : ''}`}
-                      onClick={() => setMcpFilter(mcpFilter === srv ? '' : srv)}
+                      key={v}
+                      type="button"
+                      className={`segmented-btn ${skillVisFilter === v ? 'active' : ''}`}
+                      onClick={() => setSkillVisFilter(v)}
                     >
-                      {srv.split('/').pop()} ({count})
+                      {v === 'all' ? 'All' : v === 'public' ? 'Public' : 'Internal'}
                     </button>
                   ))}
                 </div>
-              )}
+
+                {allMcpServers.length > 0 && (
+                  <select
+                    className="toolbar-select mono"
+                    aria-label="Filter by MCP server"
+                    value={mcpFilter}
+                    onChange={(e) => setMcpFilter(e.target.value)}
+                  >
+                    <option value="">MCP: All ({catalog.length})</option>
+                    {allMcpServers.map(([srv, count]) => (
+                      <option key={srv} value={srv}>
+                        MCP: {srv.split('/').pop()} ({count})
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                <span className="pill" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                  {filteredCatalog.length} / {catalog.length}
+                </span>
+              </div>
 
               <TagFilterBar
                 tags={allSkillTags}
                 totalCount={catalog.length}
                 activeTag={skillTagFilter}
                 onSelect={setSkillTagFilter}
+                label="Tags:"
               />
 
               {me?.canPublish && (
@@ -1380,10 +1530,77 @@ export function App() {
 
               {filteredCatalog.length === 0 ? (
                 <div className="banner">No matching published skills found.</div>
+              ) : skillViewMode === 'list' ? (
+                <div className="skill-list catalog-skills">
+                  {filteredCatalog.map((s) => {
+                    const isChecked = selectedSkillIds.includes(s.name);
+                    const copyId = `quick-skill-${s.name}`;
+                    return (
+                      <article
+                        key={s.name}
+                        className={`skill-list-row ${selected?.name === s.name ? 'selected' : ''} ${isChecked ? 'bulk-selected' : ''}`}
+                        onClick={() => void openSkill(s)}
+                      >
+                        <div className="skill-list-main">
+                          {me?.canPublish && (
+                            <input
+                              type="checkbox"
+                              className="card-check"
+                              style={{ marginTop: 0 }}
+                              checked={isChecked}
+                              aria-label={`Select ${s.title}`}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={() => toggleSelection(setSelectedSkillIds, s.name)}
+                            />
+                          )}
+                          <div className="entity-icon skill" style={{ width: 28, height: 28, fontSize: 10.5 }}>
+                            {s.title.slice(0, 2).toUpperCase()}
+                          </div>
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                              <span className="card-title" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                {s.title}
+                              </span>
+                              <span className="mono" style={{ fontSize: 11, color: 'var(--ag-ink-3)', flexShrink: 0 }}>
+                                {s.name} · v{s.latestVersion}
+                              </span>
+                            </div>
+                            <div style={{ fontSize: 12, color: 'var(--ag-ink-3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                              {s.description}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="skill-list-meta">
+                          {s.mcpServers.slice(0, 2).map((m) => (
+                            <span className="chip mcp mono" key={m}>
+                              {m.split('/').pop()}
+                            </span>
+                          ))}
+                          <span className={`card-foot-vis ${s.isPublic ? 'pub' : 'int'}`}>
+                            {s.isPublic ? '🌐 Public' : '🔒 Internal'}
+                          </span>
+                          {s.signatureDigest && <span className="card-foot-signed">✓ Signed</span>}
+                          <button
+                            type="button"
+                            className={`card-quick-copy ${copiedKey === copyId ? 'copied' : ''}`}
+                            title="Copy CLI install command"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              copyText(copyId, `agentgear install --skill ${s.name}`);
+                            }}
+                          >
+                            {copiedKey === copyId ? 'Copied ✓' : 'Install'}
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
               ) : (
                 <div className="skill-grid catalog-skills">
                   {filteredCatalog.map((s) => {
                     const isChecked = selectedSkillIds.includes(s.name);
+                    const copyId = `quick-skill-${s.name}`;
                     return (
                     <article
                       key={s.name}
@@ -1435,7 +1652,17 @@ export function App() {
                         </span>
                         <span className="card-foot-meta">
                           {s.signatureDigest && <span className="card-foot-signed">✓ Signed</span>}
-                          <span>{s.origin}</span>
+                          <button
+                            type="button"
+                            className={`card-quick-copy ${copiedKey === copyId ? 'copied' : ''}`}
+                            title="Copy CLI install command"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              copyText(copyId, `agentgear install --skill ${s.name}`);
+                            }}
+                          >
+                            {copiedKey === copyId ? 'Copied ✓' : 'Install'}
+                          </button>
                         </span>
                       </div>
                     </article>
@@ -1572,7 +1799,17 @@ export function App() {
                           </span>
                           <span className="card-foot-meta">
                             {p.signatureDigest && <span className="card-foot-signed">✓ Signed</span>}
-                            <span>plugin.v1</span>
+                            <button
+                              type="button"
+                              className={`card-quick-copy ${copiedKey === `quick-plugin-${p.name}` ? 'copied' : ''}`}
+                              title="Copy CLI install command"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                copyText(`quick-plugin-${p.name}`, `agentgear install --plugin ${p.name}`);
+                              }}
+                            >
+                              {copiedKey === `quick-plugin-${p.name}` ? 'Copied ✓' : 'Install'}
+                            </button>
                           </span>
                         </div>
                       </article>
@@ -3132,6 +3369,32 @@ export function App() {
           </aside>
         )}
       </div>
+
+      <CommandPalette
+        open={cmdkOpen}
+        onClose={() => setCmdkOpen(false)}
+        skills={catalog}
+        plugins={plugins}
+        mcpServers={mcpCatalog}
+        agents={agents}
+        onOpenSkill={(s) => void openSkill(s)}
+        onOpenPlugin={(p) => {
+          setSelected(null);
+          setSelectedMcp(null);
+          setSelectedAgent(null);
+          setSelectedPlugin(p);
+        }}
+        onOpenMcp={(m) => openMcp(m)}
+        onOpenAgent={(a) => {
+          setSelected(null);
+          setSelectedMcp(null);
+          setSelectedPlugin(null);
+          setSelectedAgent(a);
+        }}
+        onNavigate={(target) => setNav(target)}
+        onCopyCliInstall={() => copyText('cmdk-cli', `curl -fsSL ${origin}/cli/install.sh | sh`)}
+        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+      />
     </div>
   );
 }
