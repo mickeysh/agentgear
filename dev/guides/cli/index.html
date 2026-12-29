@@ -688,6 +688,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#publishing-skills-agentgear-publish" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Publishing Skills (agentgear publish)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#environment-variables" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1046,6 +1057,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#publishing-skills-agentgear-publish" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Publishing Skills (agentgear publish)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#environment-variables" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1207,6 +1229,10 @@
 <td>Scriptable non-interactive install (<code>--mcp</code>, <code>--plugin</code>, <code>--skill</code>, <code>--tag</code>, <code>--agent</code>, <code>--scope</code>)</td>
 </tr>
 <tr>
+<td><code>agentgear publish [path]</code></td>
+<td>Publish one skill, a directory, or an <code>agentgear.yaml</code> manifest (auto-drafts for approval if non-publisher)</td>
+</tr>
+<tr>
 <td><code>agentgear status</code></td>
 <td>Show active hub, detected agents, and managed MCPs/plugins/skills</td>
 </tr>
@@ -1220,6 +1246,26 @@
 </tr>
 </tbody>
 </table>
+<h3 id="publishing-skills-agentgear-publish">Publishing Skills (<code>agentgear publish</code>)<a class="headerlink" href="#publishing-skills-agentgear-publish" title="Permanent link">&para;</a></h3>
+<p>Publish skills without passing environment variables by reusing your <code>agentgear login</code> session, each skill's <code>SKILL.md</code> <code>metadata.version</code>, and Git remote/commit metadata:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="c1"># Publish a single skill (or bump its patch version in SKILL.md first)</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>agentgear<span class="w"> </span>publish<span class="w"> </span>skills/my-skill
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>agentgear<span class="w"> </span>publish<span class="w"> </span>skills/my-skill<span class="w"> </span>--bump<span class="w"> </span>patch
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="c1"># Publish all changed skills in a directory (skips versions already on the hub)</span>
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>agentgear<span class="w"> </span>publish<span class="w"> </span>skills/<span class="w"> </span>--dry-run
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>agentgear<span class="w"> </span>publish<span class="w"> </span>skills/
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>
+<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="c1"># Publish using an optional repo-root agentgear.yaml manifest</span>
+<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a>agentgear<span class="w"> </span>publish
+</code></pre></div>
+<p>Optional <code>agentgear.yaml</code> manifest:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="nt">hub</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">https://hub.example.com</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="nt">skillsDir</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">skills</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="nt">skipExisting</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="nt">defaultVisibility</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">private</span>
+</code></pre></div>
+<p>If your account does not have direct publisher permissions (<code>canPublish: false</code>), or when <code>--draft</code> is passed, <code>agentgear publish</code> automatically uploads the skill as a personal draft and opens a promotion request in the Hub approval queue (attach context with <code>--note "..."</code>).</p>
 <h3 id="environment-variables">Environment Variables<a class="headerlink" href="#environment-variables" title="Permanent link">&para;</a></h3>
 <ul>
 <li><code>AGENTGEAR_URL</code> — Default Hub URL</li>
