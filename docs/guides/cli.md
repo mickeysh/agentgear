@@ -21,6 +21,14 @@ curl -fsSL https://github.com/mickeysh/agentgear/releases/latest/download/agentg
 chmod +x ~/.local/bin/agentgear
 ```
 
+### Option 3 — Homebrew (macOS / Linux)
+Install using the formula in `Formula/agentgear.rb`:
+
+```bash
+brew tap mickeysh/agentgear https://github.com/mickeysh/agentgear.git
+brew install mickeysh/agentgear/agentgear
+```
+
 ---
 
 ## Interactive Setup Wizard
