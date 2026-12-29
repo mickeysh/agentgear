@@ -62,9 +62,38 @@ All config edits are **idempotent and surgical** — unrelated user keys, server
 | `agentgear logout` / `agentgear whoami` | Clear stored credentials or inspect active hub & identity |
 | `agentgear search [query]` | Search MCP servers, plugin bundles, and skills from the terminal |
 | `agentgear install` | Scriptable non-interactive install (`--mcp`, `--plugin`, `--skill`, `--tag`, `--agent`, `--scope`) |
+| `agentgear publish [path]` | Publish one skill, a directory, or an `agentgear.yaml` manifest (auto-drafts for approval if non-publisher) |
 | `agentgear status` | Show active hub, detected agents, and managed MCPs/plugins/skills |
 | `agentgear update` | Pull newer signed versions for all managed items |
 | `agentgear remove` | Surgically remove managed MCP entries, plugins, and skills |
+
+### Publishing Skills (`agentgear publish`)
+
+Publish skills without passing environment variables by reusing your `agentgear login` session, each skill's `SKILL.md` `metadata.version`, and Git remote/commit metadata:
+
+```bash
+# Publish a single skill (or bump its patch version in SKILL.md first)
+agentgear publish skills/my-skill
+agentgear publish skills/my-skill --bump patch
+
+# Publish all changed skills in a directory (skips versions already on the hub)
+agentgear publish skills/ --dry-run
+agentgear publish skills/
+
+# Publish using an optional repo-root agentgear.yaml manifest
+agentgear publish
+```
+
+Optional `agentgear.yaml` manifest:
+
+```yaml
+hub: https://hub.example.com
+skillsDir: skills
+skipExisting: true
+defaultVisibility: private
+```
+
+If your account does not have direct publisher permissions (`canPublish: false`), or when `--draft` is passed, `agentgear publish` automatically uploads the skill as a personal draft and opens a promotion request in the Hub approval queue (attach context with `--note "..."`).
 
 ### Environment Variables
 

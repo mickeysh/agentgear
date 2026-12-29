@@ -46,6 +46,8 @@ export interface McpCatalogServer {
 export interface CatalogSkill {
   name: string;
   version: string;
+  latestVersion?: string;
+  versions?: Array<string | { version?: string }>;
   digest: string;
   ociRef: string;
   description: string;
@@ -78,6 +80,65 @@ export interface VerifyResult {
   signed?: boolean;
   keyId?: string;
   reason?: string;
+}
+
+export interface PublishSkillFile {
+  path: string;
+  content: string;
+  encoding: 'utf8' | 'base64';
+  executable?: boolean;
+}
+
+export interface PublishSkillInput {
+  files: PublishSkillFile[];
+  version: string;
+  origin?: 'git' | 'runtime';
+  sourceUrl?: string;
+  sourceRevision?: string;
+  tags?: string[];
+  mcpServers?: string[];
+  isPublic?: boolean;
+}
+
+export interface PublishSkillResponse {
+  release: {
+    name: string;
+    version: string;
+    digest: string;
+    ociRef: string;
+  };
+}
+
+export interface UpsertDraftInput {
+  files: PublishSkillFile[];
+  tags?: string[];
+  mcpServers?: string[];
+  autoLearned?: boolean;
+}
+
+export interface UpsertDraftResponse {
+  draft: {
+    name: string;
+    owner: string;
+    title?: string;
+    description?: string;
+    updatedAt?: string;
+  };
+}
+
+export interface RequestPromotionInput {
+  skillName: string;
+  requestedVersion?: string;
+  note?: string;
+}
+
+export interface RequestPromotionResponse {
+  request: {
+    id: number;
+    skillName: string;
+    requestedVersion?: string;
+    status: string;
+  };
 }
 
 export class HubApiError extends Error {
@@ -178,6 +239,38 @@ export class AgentGearHubClient {
   async verifyPlugin(name: string, version?: string): Promise<VerifyResult> {
     const qs = version ? `?version=${encodeURIComponent(version)}` : '';
     return this.getJson<VerifyResult>(`/api/v1/plugins/${encodeURIComponent(name)}/verify${qs}`);
+  }
+
+  private async postJson<T>(path: string, body: unknown, timeoutMs = 30_000): Promise<T> {
+    const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
+      method: 'POST',
+      headers: this.headers({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) {
+      let msg = `${res.status} ${res.statusText}`;
+      try {
+        const parsed = (await res.json()) as { error?: string };
+        if (parsed.error) msg = parsed.error;
+      } catch {
+        // ignore non-json error body
+      }
+      throw new HubApiError(res.status, msg);
+    }
+    return (await res.json()) as T;
+  }
+
+  async publishSkill(input: PublishSkillInput): Promise<PublishSkillResponse> {
+    return this.postJson<PublishSkillResponse>('/api/v1/skills/publish', input, 60_000);
+  }
+
+  async upsertDraft(input: UpsertDraftInput): Promise<UpsertDraftResponse> {
+    return this.postJson<UpsertDraftResponse>('/api/v1/drafts', input, 30_000);
+  }
+
+  async requestPromotion(input: RequestPromotionInput): Promise<RequestPromotionResponse> {
+    return this.postJson<RequestPromotionResponse>('/api/v1/promotions', input, 30_000);
   }
 
   async downloadArchive(digest: string): Promise<{ zip: Buffer; sha256: string | null }> {

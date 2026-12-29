@@ -7,24 +7,36 @@
  * Env:
  *   AGENTGEAR_URL          (e.g. https://agentgear.example.com)
  *   AGENTGEAR_TOKEN        (service token or OIDC bearer token)
- *   AGENTGEAR_VERSION      (default: 1.0.0)
+ *   AGENTGEAR_VERSION      (optional; falls back to `metadata.version` in each SKILL.md, then 1.0.0)
  *   AGENTGEAR_SOURCE_URL   (optional Git repo URL for org.opencontainers.image.source)
  *   AGENTGEAR_REVISION     (optional Git commit SHA for org.opencontainers.image.revision)
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { basename, join, relative } from 'node:path';
 
 const targetDir = process.argv[2];
 if (!targetDir || !existsSync(targetDir)) {
-  console.error('Usage: node scripts/publish-dir.mjs <skills-root-dir>');
+  console.error('Usage: node scripts/publish-dir.mjs <skill-or-skills-dir>');
   process.exit(1);
 }
 
 const hubUrl = (process.env.AGENTGEAR_URL || 'http://localhost:8090').replace(/\/+$/, '');
 const token = process.env.AGENTGEAR_TOKEN || '';
-const version = process.env.AGENTGEAR_VERSION || '1.0.0';
+const envVersion = (process.env.AGENTGEAR_VERSION || '').trim();
 const sourceUrl = process.env.AGENTGEAR_SOURCE_URL || undefined;
 const sourceRevision = process.env.AGENTGEAR_REVISION || undefined;
+
+function extractSkillMdVersion(skillDir) {
+  try {
+    const raw = readFileSync(join(skillDir, 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n');
+    const fm = raw.match(/^---\n([\s\S]*?)\n---/);
+    if (!fm) return '';
+    const m = fm[1].match(/^\s+version\s*:\s*["']?([^"'\n#]+?)["']?\s*$/m);
+    return m ? m[1].trim() : '';
+  } catch {
+    return '';
+  }
+}
 
 function walkFiles(root, dir = root, out = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -48,12 +60,16 @@ function walkFiles(root, dir = root, out = []) {
   return out;
 }
 
-const entries = readdirSync(targetDir, { withFileTypes: true }).filter((d) => d.isDirectory());
+const skillDirs = existsSync(join(targetDir, 'SKILL.md'))
+  ? [{ name: basename(targetDir), path: targetDir }]
+  : readdirSync(targetDir, { withFileTypes: true })
+      .filter((d) => d.isDirectory() && existsSync(join(targetDir, d.name, 'SKILL.md')))
+      .map((d) => ({ name: d.name, path: join(targetDir, d.name) }));
 let published = 0;
 
-for (const dir of entries) {
-  const skillDir = join(targetDir, dir.name);
-  if (!existsSync(join(skillDir, 'SKILL.md'))) continue;
+for (const dir of skillDirs) {
+  const skillDir = dir.path;
+  const version = envVersion || extractSkillMdVersion(skillDir) || '1.0.0';
   const files = walkFiles(skillDir);
 
   const res = await fetch(`${hubUrl}/api/v1/skills/publish`, {

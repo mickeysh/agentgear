@@ -12,6 +12,7 @@ import {
   runStatusCommand,
   runUpdateCommand,
 } from './commands/manage.js';
+import { runPublishCommand, type BumpKind } from './commands/publish.js';
 import { runSetupCommand } from './commands/setup.js';
 
 function printHelp(): void {
@@ -26,6 +27,9 @@ ${color.bold('Usage:')}
   agentgear search [query]
   agentgear install [--mcp <name>] [--plugin <name>] [--skill <name>] [--tag <tag>]
                     [--agent <claude-code,cursor,...>] [--scope global|project]
+  agentgear publish [path] [-c|--config <agentgear.yaml>] [--bump patch|minor|major]
+                    [--version <semver>] [--dry-run] [--draft] [--note <msg>]
+                    [--public|--private] [--force]
   agentgear status [--scope global|project]
   agentgear update [--scope global|project]
   agentgear remove [--mcp <key>] [--plugin <name>] [--skill <name>] [--scope global|project]
@@ -41,7 +45,15 @@ interface ParsedFlags {
   positionals: string[];
   url?: string;
   token?: string;
+  configPath?: string;
+  skillVersion?: string;
+  bump?: BumpKind;
+  dryRun: boolean;
+  draft: boolean;
+  note?: string;
   publicOnly: boolean;
+  privateOnly: boolean;
+  force: boolean;
   sso: boolean;
   scope?: InstallScope;
   tag?: string;
@@ -56,7 +68,11 @@ interface ParsedFlags {
 function parseArgv(argv: readonly string[]): ParsedFlags {
   const out: ParsedFlags = {
     positionals: [],
+    dryRun: false,
+    draft: false,
     publicOnly: false,
+    privateOnly: false,
+    force: false,
     sso: false,
     mcps: [],
     plugins: [],
@@ -70,12 +86,33 @@ function parseArgv(argv: readonly string[]): ParsedFlags {
     const arg = argv[i];
     if (arg === '-h' || arg === '--help') {
       out.help = true;
-    } else if (arg === '-v' || arg === '--version') {
+    } else if (arg === '-v') {
       out.version = true;
+    } else if (arg === '--version') {
+      if (out.positionals[0] === 'publish' && argv[i + 1] && !argv[i + 1].startsWith('-')) {
+        out.skillVersion = argv[++i];
+      } else {
+        out.version = true;
+      }
     } else if (arg === '--public') {
       out.publicOnly = true;
+    } else if (arg === '--private') {
+      out.privateOnly = true;
+    } else if (arg === '--dry-run') {
+      out.dryRun = true;
+    } else if (arg === '--draft') {
+      out.draft = true;
+    } else if (arg === '--force' || arg === '--no-skip-existing') {
+      out.force = true;
     } else if (arg === '--sso') {
       out.sso = true;
+    } else if ((arg === '-c' || arg === '--config') && argv[i + 1]) {
+      out.configPath = argv[++i];
+    } else if (arg === '--bump' && argv[i + 1]) {
+      const b = argv[++i];
+      if (b === 'patch' || b === 'minor' || b === 'major') out.bump = b;
+    } else if (arg === '--note' && argv[i + 1]) {
+      out.note = argv[++i];
     } else if (arg === '--url' && argv[i + 1]) {
       out.url = argv[++i];
     } else if (arg === '--token' && argv[i + 1]) {
@@ -190,6 +227,21 @@ async function main(): Promise<void> {
           token: flags.token,
         });
       }
+      break;
+    case 'publish':
+      code = await runPublishCommand({
+        target: flags.positionals[1],
+        configPath: flags.configPath,
+        url: flags.url,
+        token: flags.token,
+        version: flags.skillVersion,
+        bump: flags.bump,
+        dryRun: flags.dryRun,
+        draft: flags.draft,
+        note: flags.note,
+        isPublic: flags.publicOnly ? true : flags.privateOnly ? false : undefined,
+        skipExisting: flags.force ? false : undefined,
+      });
       break;
     case 'status':
       code = await runStatusCommand(flags.scope);
