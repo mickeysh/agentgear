@@ -13,9 +13,12 @@ import { parseMarketplaceArchive } from '../src/installer/archive.js';
 import { executeDeploy, executeRemove } from '../src/installer/deploy.js';
 import { loadLockfile } from '../src/installer/lockfile.js';
 import {
+  buildAuthHeadersFromEnv,
   buildHubMcpSpec,
   collectPluginCoveredSkills,
   findRecommendedMcpServers,
+  resolveMcpAuthConfig,
+  toMcpServerSpec,
 } from '../src/installer/resolver.js';
 import { computeViewport, filterSearchableItems } from '../src/ui/searchable-multiselect.js';
 
@@ -219,4 +222,49 @@ test('executeDeploy and executeRemove work end-to-end across multiple agents wit
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('resolveMcpAuthConfig and buildAuthHeadersFromEnv resolve structured and legacy MCP auth options', () => {
+  assert.equal(resolveMcpAuthConfig({ auth: 'OAuth 2.1 (OIDC)' }).type, 'oauth2');
+  assert.equal(resolveMcpAuthConfig({ auth: 'Bearer Token' }).type, 'bearer');
+  assert.equal(resolveMcpAuthConfig({ auth: 'API-Key' }).type, 'api-key');
+  assert.equal(resolveMcpAuthConfig({ auth: 'None' }).type, 'none');
+
+  const bearerCfg = resolveMcpAuthConfig({
+    authConfig: { type: 'bearer', headerName: 'Authorization', headerPrefix: 'Bearer ', envVar: 'SVC_TOKEN' },
+  });
+  const ok = buildAuthHeadersFromEnv(bearerCfg, { SVC_TOKEN: 'tok-123' });
+  assert.deepEqual(ok.headers, { Authorization: 'Bearer tok-123' });
+  assert.deepEqual(ok.missingEnvVars, []);
+
+  const missing = buildAuthHeadersFromEnv(bearerCfg, {});
+  assert.deepEqual(missing.headers, {});
+  assert.deepEqual(missing.missingEnvVars, ['SVC_TOKEN']);
+
+  const customCfg = resolveMcpAuthConfig({
+    authConfig: {
+      type: 'custom-headers',
+      headers: [
+        { name: 'X-Tenant-ID', envVar: 'TENANT_ID', secret: false },
+        { name: 'X-API-Key', envVar: 'API_KEY', secret: true },
+      ],
+    },
+  });
+  const customRes = buildAuthHeadersFromEnv(customCfg, { TENANT_ID: 'acme', API_KEY: 'k-9' });
+  assert.deepEqual(customRes.headers, { 'X-Tenant-ID': 'acme', 'X-API-Key': 'k-9' });
+
+  const spec = toMcpServerSpec(
+    {
+      name: 'com.example/svc',
+      title: 'Svc',
+      description: 'Svc',
+      version: '1.0.0',
+      remoteUrl: 'https://svc.example/mcp',
+      transport: 'streamable-http',
+      tags: [],
+      linkedSkills: [],
+    },
+    customRes.headers
+  );
+  assert.deepEqual(spec.headers, { 'X-Tenant-ID': 'acme', 'X-API-Key': 'k-9' });
 });

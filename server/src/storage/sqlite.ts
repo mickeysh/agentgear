@@ -217,9 +217,16 @@ class SqliteDialect implements SqlDialect {
       );
     `);
 
-    for (const col of ['signature_digest TEXT', 'signed_by TEXT', 'signed_at TEXT']) {
+    for (const [table, col] of [
+      ['releases', 'signature_digest TEXT'],
+      ['releases', 'signed_by TEXT'],
+      ['releases', 'signed_at TEXT'],
+      ['custom_mcp_servers', 'auth_config_json TEXT'],
+      ['mcp_overrides', 'auth TEXT'],
+      ['mcp_overrides', 'auth_config_json TEXT'],
+    ]) {
       try {
-        this.db.exec(`ALTER TABLE releases ADD COLUMN ${col};`);
+        this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${col};`);
       } catch {
         // column already exists
       }

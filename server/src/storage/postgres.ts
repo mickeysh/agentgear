@@ -199,6 +199,7 @@ class PostgresDialect implements SqlDialect {
           category TEXT,
           owner TEXT,
           auth TEXT,
+          auth_config_json TEXT,
           icon_url TEXT,
           website_url TEXT,
           tags_json TEXT NOT NULL DEFAULT '[]',
@@ -206,6 +207,10 @@ class PostgresDialect implements SqlDialect {
           created_at TEXT NOT NULL,
           updated_at TEXT NOT NULL
         );
+
+        ALTER TABLE agentgear.custom_mcp_servers ADD COLUMN IF NOT EXISTS auth_config_json TEXT;
+        ALTER TABLE agentgear.mcp_overrides ADD COLUMN IF NOT EXISTS auth TEXT;
+        ALTER TABLE agentgear.mcp_overrides ADD COLUMN IF NOT EXISTS auth_config_json TEXT;
       `);
     } finally {
       client.release();

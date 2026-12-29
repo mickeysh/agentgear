@@ -25,6 +25,24 @@ export interface CallerInfo {
   authType: string;
 }
 
+export type McpAuthType = 'none' | 'oauth2' | 'bearer' | 'api-key' | 'custom-headers';
+
+export interface McpAuthHeaderSpec {
+  name: string;
+  envVar?: string;
+  secret?: boolean;
+  description?: string;
+}
+
+export interface McpAuthConfig {
+  type: McpAuthType;
+  headerName?: string;
+  headerPrefix?: string;
+  envVar?: string;
+  instructions?: string;
+  headers?: McpAuthHeaderSpec[];
+}
+
 export interface McpCatalogServer {
   name: string;
   title: string;
@@ -35,6 +53,7 @@ export interface McpCatalogServer {
   category?: string;
   owner?: string;
   auth?: string;
+  authConfig?: McpAuthConfig;
   iconUrl?: string;
   websiteUrl?: string;
   tags: string[];

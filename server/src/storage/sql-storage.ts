@@ -482,6 +482,8 @@ export class SqlStorageProvider implements StorageProvider {
       ...(r.description != null ? { description: String(r.description) } : {}),
       ...(r.category != null ? { category: String(r.category) } : {}),
       ...(r.owner != null ? { owner: String(r.owner) } : {}),
+      ...(r.auth != null ? { auth: String(r.auth) } : {}),
+      ...(r.auth_config_json != null ? { authConfig: JSON.parse(String(r.auth_config_json)) } : {}),
       ...(r.tags_json != null ? { tags: JSON.parse(String(r.tags_json)) as string[] } : {}),
       ...(r.notes != null ? { notes: String(r.notes) } : {}),
       updatedBy: String(r.updated_by),
@@ -491,13 +493,15 @@ export class SqlStorageProvider implements StorageProvider {
 
   async upsertMcpOverride(o: McpServerOverride): Promise<McpServerOverride> {
     await this.dialect.execute(
-      `INSERT INTO ${this.t('mcp_overrides')} (name, title, description, category, owner, tags_json, notes, updated_by, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+      `INSERT INTO ${this.t('mcp_overrides')} (name, title, description, category, owner, auth, auth_config_json, tags_json, notes, updated_by, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
        ON CONFLICT (name) DO UPDATE SET
          title = EXCLUDED.title,
          description = EXCLUDED.description,
          category = EXCLUDED.category,
          owner = EXCLUDED.owner,
+         auth = EXCLUDED.auth,
+         auth_config_json = EXCLUDED.auth_config_json,
          tags_json = EXCLUDED.tags_json,
          notes = EXCLUDED.notes,
          updated_by = EXCLUDED.updated_by,
@@ -508,6 +512,8 @@ export class SqlStorageProvider implements StorageProvider {
         o.description ?? null,
         o.category ?? null,
         o.owner ?? null,
+        o.auth ?? null,
+        o.authConfig ? JSON.stringify(o.authConfig) : null,
         o.tags ? JSON.stringify(o.tags) : null,
         o.notes ?? null,
         o.updatedBy,
@@ -533,6 +539,7 @@ export class SqlStorageProvider implements StorageProvider {
       ...(r.category ? { category: String(r.category) } : {}),
       ...(r.owner ? { owner: String(r.owner) } : {}),
       ...(r.auth ? { auth: String(r.auth) } : {}),
+      ...(r.auth_config_json ? { authConfig: JSON.parse(String(r.auth_config_json)) } : {}),
       ...(r.icon_url ? { iconUrl: String(r.icon_url) } : {}),
       ...(r.website_url ? { websiteUrl: String(r.website_url) } : {}),
       tags: JSON.parse(String(r.tags_json || '[]')) as string[],
@@ -552,9 +559,9 @@ export class SqlStorageProvider implements StorageProvider {
     await this.dialect.execute(
       `INSERT INTO ${this.t('custom_mcp_servers')} (
          name, title, description, version, remote_url, transport,
-         category, owner, auth, icon_url, website_url, tags_json,
+         category, owner, auth, auth_config_json, icon_url, website_url, tags_json,
          created_by, created_at, updated_at
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
        ON CONFLICT (name) DO UPDATE SET
          title = EXCLUDED.title,
          description = EXCLUDED.description,
@@ -564,6 +571,7 @@ export class SqlStorageProvider implements StorageProvider {
          category = EXCLUDED.category,
          owner = EXCLUDED.owner,
          auth = EXCLUDED.auth,
+         auth_config_json = EXCLUDED.auth_config_json,
          icon_url = EXCLUDED.icon_url,
          website_url = EXCLUDED.website_url,
          tags_json = EXCLUDED.tags_json,
@@ -578,6 +586,7 @@ export class SqlStorageProvider implements StorageProvider {
         server.category ?? null,
         server.owner ?? null,
         server.auth ?? null,
+        server.authConfig ? JSON.stringify(server.authConfig) : null,
         server.iconUrl ?? null,
         server.websiteUrl ?? null,
         JSON.stringify(server.tags || []),

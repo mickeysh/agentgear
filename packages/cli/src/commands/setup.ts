@@ -13,6 +13,7 @@ import {
   buildHubMcpSpec,
   collectPluginCoveredSkills,
   findRecommendedMcpServers,
+  resolveMcpAuthConfig,
   toMcpServerSpec,
 } from '../installer/resolver.js';
 import { formatVersioned, formatWrappedField, printFileChanges, signedBadge, visibilityBadge } from '../ui/format.js';
@@ -34,7 +35,7 @@ const HUB_MCP_SENTINEL = '__agentgear_hub_mcp__';
 
 export async function runSetupCommand(args: SetupArgs = {}): Promise<number> {
   const ctx = defaultAgentContext();
-  p.intro(color.bgCyan(color.black(' AgentGear CLI v0.3.1 ')));
+  p.intro(color.bgCyan(color.black(' AgentGear CLI v0.3.2 ')));
 
   // 1. Connect to Hub (public or authenticated)
   const connected = await interactiveConnectHub({
@@ -324,7 +325,7 @@ export async function runSetupCommand(args: SetupArgs = {}): Promise<number> {
     }
   }
 
-  // Assemble final McpServerSpec list
+  // Assemble final McpServerSpec list (with auth-type-aware prompting per catalog metadata)
   const finalMcpSpecs: McpServerSpec[] = [];
   if (includeHubMcp) {
     finalMcpSpecs.push(buildHubMcpSpec(connected.client.baseUrl));
@@ -332,7 +333,92 @@ export async function runSetupCommand(args: SetupArgs = {}): Promise<number> {
   const byName = new Map(mcpServers.map((s) => [s.name, s]));
   for (const name of chosenMcpNames) {
     const found = byName.get(name);
-    if (found?.remoteUrl) finalMcpSpecs.push(toMcpServerSpec(found));
+    if (!found?.remoteUrl) continue;
+    const authCfg = resolveMcpAuthConfig(found);
+    if (authCfg.type === 'oauth2') {
+      p.log.info(
+        `${color.cyan(found.title || found.name)}: uses OAuth 2.1 / OIDC — your IDE will prompt to sign in on first use.${
+          authCfg.instructions ? ` ${color.dim(authCfg.instructions)}` : ''
+        }`
+      );
+      finalMcpSpecs.push(toMcpServerSpec(found));
+      continue;
+    }
+
+    let extraHeaders: Record<string, string> | undefined;
+    if (authCfg.type === 'bearer' || authCfg.type === 'api-key') {
+      const headerName =
+        authCfg.headerName?.trim() || (authCfg.type === 'bearer' ? 'Authorization' : 'X-API-Key');
+      const prefix =
+        authCfg.headerPrefix !== undefined ? authCfg.headerPrefix : authCfg.type === 'bearer' ? 'Bearer ' : '';
+      const envVal = authCfg.envVar ? process.env[authCfg.envVar]?.trim() : undefined;
+      if (authCfg.instructions) {
+        p.log.info(`${color.cyan(found.title || found.name)}: ${authCfg.instructions}`);
+      }
+      const modeOptions: Array<{ value: string; label: string; hint?: string }> = [
+        ...(envVal && authCfg.envVar
+          ? [{ value: 'env-value', label: `Use $${authCfg.envVar} from current environment`, hint: 'detected' }]
+          : []),
+        { value: 'paste', label: `Enter ${authCfg.type === 'api-key' ? 'API key' : 'bearer token'} now` },
+        ...(authCfg.envVar
+          ? [{ value: 'env-ref', label: `Reference \${${authCfg.envVar}} placeholder in config` }]
+          : []),
+        { value: 'skip', label: 'Skip (configure credentials later)' },
+      ];
+      const mode = await p.select({
+        message: `Configure ${authCfg.type} auth for ${color.cyan(found.title || found.name)} (${headerName})`,
+        options: modeOptions,
+      });
+      if (p.isCancel(mode)) {
+        p.cancel('Setup cancelled.');
+        return 1;
+      }
+      if (mode === 'env-value' && envVal) {
+        extraHeaders = { [headerName]: `${prefix}${envVal}` };
+      } else if (mode === 'env-ref' && authCfg.envVar) {
+        extraHeaders = { [headerName]: `${prefix}\${${authCfg.envVar}}` };
+      } else if (mode === 'paste') {
+        const secret = await p.password({
+          message: `Paste ${authCfg.type === 'api-key' ? 'API key' : 'bearer token'} for ${found.title || found.name}`,
+        });
+        if (p.isCancel(secret)) {
+          p.cancel('Setup cancelled.');
+          return 1;
+        }
+        if (String(secret).trim()) {
+          extraHeaders = { [headerName]: `${prefix}${String(secret).trim()}` };
+        }
+      }
+    } else if (authCfg.type === 'custom-headers' && authCfg.headers && authCfg.headers.length > 0) {
+      if (authCfg.instructions) {
+        p.log.info(`${color.cyan(found.title || found.name)}: ${authCfg.instructions}`);
+      }
+      const collected: Record<string, string> = {};
+      for (const h of authCfg.headers) {
+        const envVal = h.envVar ? process.env[h.envVar]?.trim() : undefined;
+        if (envVal) {
+          collected[h.name] = envVal;
+          continue;
+        }
+        const ans =
+          h.secret === false
+            ? await p.text({
+                message: `Header ${h.name} for ${found.title || found.name}${h.description ? ` (${h.description})` : ''}`,
+                placeholder: h.envVar ? `\${${h.envVar}}` : 'leave blank to skip',
+              })
+            : await p.password({
+                message: `Header ${h.name} for ${found.title || found.name}${h.description ? ` (${h.description})` : ''}`,
+              });
+        if (p.isCancel(ans)) {
+          p.cancel('Setup cancelled.');
+          return 1;
+        }
+        if (String(ans).trim()) collected[h.name] = String(ans).trim();
+      }
+      if (Object.keys(collected).length > 0) extraHeaders = collected;
+    }
+
+    finalMcpSpecs.push(toMcpServerSpec(found, extraHeaders));
   }
 
   if (finalMcpSpecs.length === 0 && chosenPlugins.length === 0 && chosenSkills.length === 0) {

@@ -2,7 +2,7 @@
  * Official MCP Registry (/v0/servers) types and v0.1 envelope serializer.
  * Runtime federation with instance-scoped caching lives in `hub/ecosystem.ts`.
  */
-import type { McpServerOverride, StorageProvider, VisibilityPolicies } from '../storage/types.js';
+import type { McpAuthConfig, McpServerOverride, StorageProvider, VisibilityPolicies } from '../storage/types.js';
 import { canAccessVisibility, type CallerIdentity } from '../auth/auth.js';
 
 export interface McpCatalogServer {
@@ -17,6 +17,7 @@ export interface McpCatalogServer {
   category?: string;
   owner?: string;
   auth?: string;
+  authConfig?: McpAuthConfig;
   gateway?: string;
   tags: string[];
   toolCategories: string[];

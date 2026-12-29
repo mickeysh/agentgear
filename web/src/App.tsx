@@ -138,7 +138,11 @@ export function App() {
   const [newMcpUrl, setNewMcpUrl] = useState('');
   const [newMcpTransport, setNewMcpTransport] = useState('streamable-http');
   const [newMcpCategory, setNewMcpCategory] = useState('');
-  const [newMcpAuth, setNewMcpAuth] = useState('OAuth 2.1 (OIDC)');
+  const [newMcpAuthType, setNewMcpAuthType] = useState<'oauth2' | 'bearer' | 'api-key' | 'custom-headers' | 'none'>('oauth2');
+  const [newMcpAuthHeader, setNewMcpAuthHeader] = useState('');
+  const [newMcpAuthEnvVar, setNewMcpAuthEnvVar] = useState('');
+  const [newMcpAuthInstructions, setNewMcpAuthInstructions] = useState('');
+  const [newMcpAuthCustomHeaders, setNewMcpAuthCustomHeaders] = useState('');
   const [newMcpOwner, setNewMcpOwner] = useState('');
   const [newMcpIconUrl, setNewMcpIconUrl] = useState('');
   const [newMcpTags, setNewMcpTags] = useState('');
@@ -874,13 +878,44 @@ export function App() {
     setSavingNewMcp(true);
     setStatus(null);
     try {
+      const authLabelMap: Record<typeof newMcpAuthType, string> = {
+        oauth2: 'OAuth 2.1 (OIDC)',
+        bearer: 'Bearer Token',
+        'api-key': 'API Key',
+        'custom-headers': 'Custom Headers',
+        none: 'None',
+      };
+      const customHeaderSpecs =
+        newMcpAuthType === 'custom-headers'
+          ? newMcpAuthCustomHeaders
+              .split(',')
+              .map((entry) => entry.trim())
+              .filter(Boolean)
+              .map((entry) => {
+                const [hName, hEnv] = entry.split('=').map((s) => s.trim());
+                return { name: hName, ...(hEnv ? { envVar: hEnv } : {}), secret: true };
+              })
+          : undefined;
+      const authConfig = {
+        type: newMcpAuthType,
+        ...(newMcpAuthType === 'bearer' || newMcpAuthType === 'api-key'
+          ? {
+              headerName: newMcpAuthHeader.trim() || (newMcpAuthType === 'bearer' ? 'Authorization' : 'X-API-Key'),
+              headerPrefix: newMcpAuthType === 'bearer' ? 'Bearer ' : '',
+              ...(newMcpAuthEnvVar.trim() ? { envVar: newMcpAuthEnvVar.trim() } : {}),
+            }
+          : {}),
+        ...(customHeaderSpecs && customHeaderSpecs.length > 0 ? { headers: customHeaderSpecs } : {}),
+        ...(newMcpAuthInstructions.trim() ? { instructions: newMcpAuthInstructions.trim() } : {}),
+      };
       const data = await client.addCustomMcp({
         name: newMcpName.trim(),
         title: newMcpTitle.trim() || newMcpName.trim().split('/').pop(),
         remoteUrl: newMcpUrl.trim(),
         transport: newMcpTransport,
         category: newMcpCategory.trim() || undefined,
-        auth: newMcpAuth.trim() || undefined,
+        auth: authLabelMap[newMcpAuthType],
+        authConfig,
         owner: newMcpOwner.trim() || undefined,
         iconUrl: newMcpIconUrl.trim() || undefined,
         tags: newMcpTags.split(',').map((t) => t.trim()).filter(Boolean),
@@ -891,6 +926,11 @@ export function App() {
       setNewMcpTitle('');
       setNewMcpUrl('');
       setNewMcpCategory('');
+      setNewMcpAuthType('oauth2');
+      setNewMcpAuthHeader('');
+      setNewMcpAuthEnvVar('');
+      setNewMcpAuthInstructions('');
+      setNewMcpAuthCustomHeaders('');
       setNewMcpOwner('');
       setNewMcpIconUrl('');
       setNewMcpTags('');
@@ -2569,13 +2609,18 @@ export function App() {
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                 <div className="form-field">
-                  <label className="nav-section-label" style={{ paddingLeft: 0 }}>Auth</label>
-                  <input
+                  <label className="nav-section-label" style={{ paddingLeft: 0 }}>Auth Type</label>
+                  <select
                     className="input"
-                    placeholder="OAuth 2.1 / Bearer / None"
-                    value={newMcpAuth}
-                    onChange={(e) => setNewMcpAuth(e.target.value)}
-                  />
+                    value={newMcpAuthType}
+                    onChange={(e) => setNewMcpAuthType(e.target.value as typeof newMcpAuthType)}
+                  >
+                    <option value="oauth2">OAuth 2.1 / OIDC</option>
+                    <option value="bearer">Bearer Token</option>
+                    <option value="api-key">API Key Header</option>
+                    <option value="custom-headers">Custom Headers</option>
+                    <option value="none">None (Open)</option>
+                  </select>
                 </div>
                 <div className="form-field">
                   <label className="nav-section-label" style={{ paddingLeft: 0 }}>Owner</label>
@@ -2587,6 +2632,50 @@ export function App() {
                   />
                 </div>
               </div>
+              {(newMcpAuthType === 'bearer' || newMcpAuthType === 'api-key') && (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                  <div className="form-field">
+                    <label className="nav-section-label" style={{ paddingLeft: 0 }}>Header Name</label>
+                    <input
+                      className="input mono"
+                      placeholder={newMcpAuthType === 'bearer' ? 'Authorization' : 'X-API-Key'}
+                      value={newMcpAuthHeader}
+                      onChange={(e) => setNewMcpAuthHeader(e.target.value)}
+                    />
+                  </div>
+                  <div className="form-field">
+                    <label className="nav-section-label" style={{ paddingLeft: 0 }}>Env Var (optional)</label>
+                    <input
+                      className="input mono"
+                      placeholder={newMcpAuthType === 'bearer' ? 'MY_MCP_TOKEN' : 'MY_API_KEY'}
+                      value={newMcpAuthEnvVar}
+                      onChange={(e) => setNewMcpAuthEnvVar(e.target.value)}
+                    />
+                  </div>
+                </div>
+              )}
+              {newMcpAuthType === 'custom-headers' && (
+                <div className="form-field">
+                  <label className="nav-section-label" style={{ paddingLeft: 0 }}>Headers (Header=ENV_VAR, comma-separated)</label>
+                  <input
+                    className="input mono"
+                    placeholder="X-Tenant-ID=TENANT_ID, X-API-Key=API_KEY"
+                    value={newMcpAuthCustomHeaders}
+                    onChange={(e) => setNewMcpAuthCustomHeaders(e.target.value)}
+                  />
+                </div>
+              )}
+              {newMcpAuthType !== 'none' && (
+                <div className="form-field">
+                  <label className="nav-section-label" style={{ paddingLeft: 0 }}>Auth Setup Hint (optional)</label>
+                  <input
+                    className="input"
+                    placeholder="e.g. Generate a personal access token in Settings -> API Keys"
+                    value={newMcpAuthInstructions}
+                    onChange={(e) => setNewMcpAuthInstructions(e.target.value)}
+                  />
+                </div>
+              )}
               <div className="form-field">
                 <label className="nav-section-label" style={{ paddingLeft: 0 }}>Icon URL (optional)</label>
                 <input

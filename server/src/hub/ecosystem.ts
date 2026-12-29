@@ -113,7 +113,8 @@ export class EcosystemModule {
         ...(remote?.type ? { transport: remote.type } : {}),
         category: ov?.category ?? (typeof pubMeta.category === 'string' ? pubMeta.category : undefined),
         owner: ov?.owner ?? (typeof pubMeta.owner === 'string' ? pubMeta.owner : undefined),
-        auth: typeof pubMeta.auth === 'string' ? pubMeta.auth : undefined,
+        auth: ov?.auth ?? ov?.authConfig?.type ?? (typeof pubMeta.auth === 'string' ? pubMeta.auth : undefined),
+        ...(ov?.authConfig ? { authConfig: ov.authConfig } : {}),
         gateway: typeof pubMeta.gateway === 'string' ? pubMeta.gateway : undefined,
         tags: ov?.tags ?? baseTags,
         toolCategories,
@@ -136,7 +137,8 @@ export class EcosystemModule {
         transport: c.transport,
         category: ov?.category ?? c.category,
         owner: ov?.owner ?? c.owner,
-        auth: c.auth,
+        auth: ov?.auth ?? ov?.authConfig?.type ?? c.auth ?? c.authConfig?.type,
+        ...(ov?.authConfig || c.authConfig ? { authConfig: ov?.authConfig ?? c.authConfig } : {}),
         tags: ov?.tags ?? c.tags,
         toolCategories: [],
         ...(ov?.notes ? { notes: ov.notes } : {}),
@@ -164,6 +166,8 @@ export class EcosystemModule {
     description?: string;
     category?: string;
     owner?: string;
+    auth?: string;
+    authConfig?: import('../storage/types.js').McpAuthConfig;
     tags?: string[];
     notes?: string;
     actor: string;
@@ -175,6 +179,8 @@ export class EcosystemModule {
       description: input.description,
       category: input.category,
       owner: input.owner,
+      ...(input.auth ? { auth: input.auth } : {}),
+      ...(input.authConfig ? { authConfig: input.authConfig } : {}),
       tags: input.tags,
       notes: input.notes,
       updatedBy: input.actor,
@@ -214,6 +220,7 @@ export class EcosystemModule {
     category?: string;
     owner?: string;
     auth?: string;
+    authConfig?: import('../storage/types.js').McpAuthConfig;
     iconUrl?: string;
     websiteUrl?: string;
     tags?: string[];
@@ -236,7 +243,8 @@ export class EcosystemModule {
       transport: input.transport?.trim() || 'streamable-http',
       category: input.category?.trim() || undefined,
       owner: input.owner?.trim() || undefined,
-      auth: input.auth?.trim() || undefined,
+      auth: input.auth?.trim() || input.authConfig?.type || undefined,
+      ...(input.authConfig ? { authConfig: input.authConfig } : {}),
       iconUrl: input.iconUrl?.trim() || undefined,
       websiteUrl: input.websiteUrl?.trim() || undefined,
       tags: input.tags || [],

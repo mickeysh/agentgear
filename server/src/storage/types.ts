@@ -195,6 +195,24 @@ export interface PublishedPluginBundle {
   isPublic?: boolean;
 }
 
+export type McpAuthType = 'none' | 'oauth2' | 'bearer' | 'api-key' | 'custom-headers';
+
+export interface McpAuthHeaderSpec {
+  name: string;
+  envVar?: string;
+  secret?: boolean;
+  description?: string;
+}
+
+export interface McpAuthConfig {
+  type: McpAuthType;
+  headerName?: string;
+  headerPrefix?: string;
+  envVar?: string;
+  instructions?: string;
+  headers?: McpAuthHeaderSpec[];
+}
+
 export interface CustomMcpServerRecord {
   name: string;
   title: string;
@@ -205,6 +223,7 @@ export interface CustomMcpServerRecord {
   category?: string;
   owner?: string;
   auth?: string;
+  authConfig?: McpAuthConfig;
   iconUrl?: string;
   websiteUrl?: string;
   tags: string[];
@@ -219,6 +238,8 @@ export interface McpServerOverride {
   description?: string;
   category?: string;
   owner?: string;
+  auth?: string;
+  authConfig?: McpAuthConfig;
   tags?: string[];
   notes?: string;
   updatedBy: string;

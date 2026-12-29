@@ -9,7 +9,13 @@ import { AgentGearHubClient } from '../api/hub-client.js';
 import { CliConfigStore } from '../auth/store.js';
 import { executeDeploy, executeRemove } from '../installer/deploy.js';
 import { loadLockfile } from '../installer/lockfile.js';
-import { buildHubMcpSpec, mcpShortKey, toMcpServerSpec } from '../installer/resolver.js';
+import {
+  buildAuthHeadersFromEnv,
+  buildHubMcpSpec,
+  mcpShortKey,
+  resolveMcpAuthConfig,
+  toMcpServerSpec,
+} from '../installer/resolver.js';
 import { formatVersioned, formatWrappedField, printFileChanges, signedBadge, visibilityBadge } from '../ui/format.js';
 import { isPromptCancelled, searchableMultiSelect } from '../ui/searchable-multiselect.js';
 
@@ -178,7 +184,14 @@ export async function runInstallCommand(args: {
         p.log.warn(`MCP server "${ref}" not found in catalog (or requires authentication).`);
         continue;
       }
-      mcpSpecs.push(toMcpServerSpec(match));
+      const authCfg = resolveMcpAuthConfig(match);
+      const { headers, missingEnvVars } = buildAuthHeadersFromEnv(authCfg);
+      if (missingEnvVars.length > 0) {
+        p.log.warn(
+          `MCP "${match.name}" (${authCfg.type}) recommends env var${missingEnvVars.length > 1 ? 's' : ''} ${missingEnvVars.join(', ')} (not set; configure headers manually or run \`agentgear setup\`).`
+        );
+      }
+      mcpSpecs.push(toMcpServerSpec(match, headers));
     }
 
     const pluginSet = new Set(args.plugins);

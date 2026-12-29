@@ -103,7 +103,7 @@ export function createRequestHandler(opts: {
       }
 
       if (method === 'GET' && path === '/healthz') {
-        sendJson(res, 200, { ok: true, service: 'agentgear', version: '0.3.1' });
+        sendJson(res, 200, { ok: true, service: 'agentgear', version: '0.3.2' });
         return;
       }
 
@@ -340,7 +340,7 @@ export function createRequestHandler(opts: {
       if (method === 'GET' && path === '/api/v1/info') {
         sendJson(res, 200, {
           service: 'agentgear',
-          version: '0.3.1',
+          version: '0.3.2',
           publicUrl: hub.cfg.publicUrl,
           ociRegistry: hub.cfg.ociRegistry,
           ociRepoPrefix: hub.cfg.ociRepoPrefix,
@@ -519,6 +519,7 @@ export function createRequestHandler(opts: {
             category: typeof body.category === 'string' ? body.category : undefined,
             owner: typeof body.owner === 'string' ? body.owner : undefined,
             auth: typeof body.auth === 'string' ? body.auth : undefined,
+            authConfig: body.authConfig && typeof body.authConfig === 'object' ? (body.authConfig as import('../storage/types.js').McpAuthConfig) : undefined,
             iconUrl: typeof body.iconUrl === 'string' ? body.iconUrl : undefined,
             websiteUrl: typeof body.websiteUrl === 'string' ? body.websiteUrl : undefined,
             tags: Array.isArray(body.tags) ? body.tags.map(String).filter(Boolean) : [],
@@ -567,6 +568,8 @@ export function createRequestHandler(opts: {
               description: typeof body.description === 'string' ? body.description.trim() : undefined,
               category: typeof body.category === 'string' && body.category.trim() ? body.category.trim() : undefined,
               owner: typeof body.owner === 'string' && body.owner.trim() ? body.owner.trim() : undefined,
+              auth: typeof body.auth === 'string' && body.auth.trim() ? body.auth.trim() : undefined,
+              authConfig: body.authConfig && typeof body.authConfig === 'object' ? (body.authConfig as import('../storage/types.js').McpAuthConfig) : undefined,
               tags: Array.isArray(body.tags) ? body.tags.map(String).filter(Boolean) : undefined,
               notes: typeof body.notes === 'string' ? body.notes.trim() : undefined,
               actor: caller.username,

@@ -10,7 +10,7 @@ import color from 'picocolors';
 import { AgentGearHubClient } from '../api/hub-client.js';
 import { CliConfigStore } from '../auth/store.js';
 
-export const CLI_VERSION = '0.3.1';
+export const CLI_VERSION = '0.3.2';
 
 const CHECK_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 
