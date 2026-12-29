@@ -9,4 +9,5 @@ export * from './installer/resolver.js';
 export * from './installer/lockfile.js';
 export * from './installer/deploy.js';
 export * from './commands/publish.js';
+export * from './commands/upgrade.js';
 export * from './ui/searchable-multiselect.js';

@@ -34,7 +34,7 @@ const HUB_MCP_SENTINEL = '__agentgear_hub_mcp__';
 
 export async function runSetupCommand(args: SetupArgs = {}): Promise<number> {
   const ctx = defaultAgentContext();
-  p.intro(color.bgCyan(color.black(' AgentGear CLI v0.3.0 ')));
+  p.intro(color.bgCyan(color.black(' AgentGear CLI v0.3.1 ')));
 
   // 1. Connect to Hub (public or authenticated)
   const connected = await interactiveConnectHub({

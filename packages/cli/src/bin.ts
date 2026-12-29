@@ -14,6 +14,7 @@ import {
 } from './commands/manage.js';
 import { runPublishCommand, type BumpKind } from './commands/publish.js';
 import { runSetupCommand } from './commands/setup.js';
+import { CLI_VERSION, maybePromptForCliUpgrade, runUpgradeCommand } from './commands/upgrade.js';
 
 function printHelp(): void {
   console.log(`
@@ -32,12 +33,14 @@ ${color.bold('Usage:')}
                     [--public|--private] [--force]
   agentgear status [--scope global|project]
   agentgear update [--scope global|project]
+  agentgear upgrade [--url <hub>] [--yes]
   agentgear remove [--mcp <key>] [--plugin <name>] [--skill <name>] [--scope global|project]
 
 ${color.bold('Environment:')}
-  AGENTGEAR_URL         Default AgentGear Hub URL
-  AGENTGEAR_TOKEN       Bearer / Service Token for non-interactive authentication
-  AGENTGEAR_CONFIG_DIR  Override config directory (default: ~/.config/agentgear)
+  AGENTGEAR_URL              Default AgentGear Hub URL
+  AGENTGEAR_TOKEN            Bearer / Service Token for non-interactive authentication
+  AGENTGEAR_CONFIG_DIR       Override config directory (default: ~/.config/agentgear)
+  AGENTGEAR_NO_UPDATE_CHECK  Set to 1 to disable automatic CLI version checks
 `);
 }
 
@@ -54,6 +57,7 @@ interface ParsedFlags {
   publicOnly: boolean;
   privateOnly: boolean;
   force: boolean;
+  yes: boolean;
   sso: boolean;
   scope?: InstallScope;
   tag?: string;
@@ -73,6 +77,7 @@ function parseArgv(argv: readonly string[]): ParsedFlags {
     publicOnly: false,
     privateOnly: false,
     force: false,
+    yes: false,
     sso: false,
     mcps: [],
     plugins: [],
@@ -104,6 +109,8 @@ function parseArgv(argv: readonly string[]): ParsedFlags {
       out.draft = true;
     } else if (arg === '--force' || arg === '--no-skip-existing') {
       out.force = true;
+    } else if (arg === '-y' || arg === '--yes') {
+      out.yes = true;
     } else if (arg === '--sso') {
       out.sso = true;
     } else if ((arg === '-c' || arg === '--config') && argv[i + 1]) {
@@ -165,11 +172,19 @@ async function main(): Promise<void> {
     process.exit(0);
   }
   if (flags.version) {
-    console.log('0.3.0');
+    console.log(CLI_VERSION);
     process.exit(0);
   }
 
   const cmd = flags.positionals[0] || 'setup';
+
+  if (cmd !== 'upgrade') {
+    const upgraded = await maybePromptForCliUpgrade();
+    if (upgraded) {
+      process.exit(0);
+    }
+  }
+
   let code = 0;
 
   switch (cmd) {
@@ -248,6 +263,12 @@ async function main(): Promise<void> {
       break;
     case 'update':
       code = await runUpdateCommand(flags.scope ?? 'global');
+      break;
+    case 'upgrade':
+      code = await runUpgradeCommand({
+        url: flags.url ?? flags.positionals[1],
+        yes: flags.yes,
+      });
       break;
     case 'remove':
     case 'uninstall':

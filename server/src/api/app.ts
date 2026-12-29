@@ -103,7 +103,7 @@ export function createRequestHandler(opts: {
       }
 
       if (method === 'GET' && path === '/healthz') {
-        sendJson(res, 200, { ok: true, service: 'agentgear', version: '0.3.0' });
+        sendJson(res, 200, { ok: true, service: 'agentgear', version: '0.3.1' });
         return;
       }
 
@@ -340,7 +340,7 @@ export function createRequestHandler(opts: {
       if (method === 'GET' && path === '/api/v1/info') {
         sendJson(res, 200, {
           service: 'agentgear',
-          version: '0.3.0',
+          version: '0.3.1',
           publicUrl: hub.cfg.publicUrl,
           ociRegistry: hub.cfg.ociRegistry,
           ociRepoPrefix: hub.cfg.ociRepoPrefix,
