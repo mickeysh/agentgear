@@ -22,11 +22,10 @@ chmod +x ~/.local/bin/agentgear
 ```
 
 ### Option 3 — Homebrew (macOS / Linux)
-Install using the formula in `Formula/agentgear.rb`:
+Install via the Homebrew tap:
 
 ```bash
-brew tap mickeysh/agentgear https://github.com/mickeysh/agentgear.git
-brew install mickeysh/agentgear/agentgear
+brew install mickeysh/tap/agentgear
 ```
 
 ---
