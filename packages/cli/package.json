@@ -1,6 +1,6 @@
 {
   "name": "@agentgear/cli",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Interactive CLI for deploying AgentGear MCP servers, plugin bundles, and skills across coding agents.",
   "license": "Apache-2.0",
   "type": "module",
@@ -21,7 +21,7 @@
     "test": "tsc && node --test dist/tests/*.test.js"
   },
   "dependencies": {
-    "@agentgear/core": "0.3.2",
+    "@agentgear/core": "0.3.3",
     "@clack/core": "^0.4.1",
     "@clack/prompts": "^0.10.1",
     "picocolors": "^1.1.1",

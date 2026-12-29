@@ -25,7 +25,7 @@ export interface CallerInfo {
   authType: string;
 }
 
-export type McpAuthType = 'none' | 'oauth2' | 'bearer' | 'api-key' | 'custom-headers';
+export type McpAuthType = 'none' | 'oauth2' | 'oauth2-or-bearer' | 'bearer' | 'api-key' | 'custom-headers';
 
 export interface McpAuthHeaderSpec {
   name: string;

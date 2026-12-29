@@ -35,7 +35,7 @@ const HUB_MCP_SENTINEL = '__agentgear_hub_mcp__';
 
 export async function runSetupCommand(args: SetupArgs = {}): Promise<number> {
   const ctx = defaultAgentContext();
-  p.intro(color.bgCyan(color.black(' AgentGear CLI v0.3.2 ')));
+  p.intro(color.bgCyan(color.black(' AgentGear CLI v0.3.3 ')));
 
   // 1. Connect to Hub (public or authenticated)
   const connected = await interactiveConnectHub({
@@ -331,6 +331,7 @@ export async function runSetupCommand(args: SetupArgs = {}): Promise<number> {
     finalMcpSpecs.push(buildHubMcpSpec(connected.client.baseUrl));
   }
   const byName = new Map(mcpServers.map((s) => [s.name, s]));
+  const cachedHostTokens = new Map<string, string>();
   for (const name of chosenMcpNames) {
     const found = byName.get(name);
     if (!found?.remoteUrl) continue;
@@ -346,24 +347,38 @@ export async function runSetupCommand(args: SetupArgs = {}): Promise<number> {
     }
 
     let extraHeaders: Record<string, string> | undefined;
-    if (authCfg.type === 'bearer' || authCfg.type === 'api-key') {
-      const headerName =
-        authCfg.headerName?.trim() || (authCfg.type === 'bearer' ? 'Authorization' : 'X-API-Key');
-      const prefix =
-        authCfg.headerPrefix !== undefined ? authCfg.headerPrefix : authCfg.type === 'bearer' ? 'Bearer ' : '';
+    if (authCfg.type === 'bearer' || authCfg.type === 'oauth2-or-bearer' || authCfg.type === 'api-key') {
+      const isBearer = authCfg.type === 'bearer' || authCfg.type === 'oauth2-or-bearer';
+      const headerName = authCfg.headerName?.trim() || (isBearer ? 'Authorization' : 'X-API-Key');
+      const prefix = authCfg.headerPrefix !== undefined ? authCfg.headerPrefix : isBearer ? 'Bearer ' : '';
       const envVal = authCfg.envVar ? process.env[authCfg.envVar]?.trim() : undefined;
+      let hostKey = '';
+      try {
+        hostKey = `${new URL(found.remoteUrl).host}:${headerName}`;
+      } catch {
+        hostKey = `${found.name}:${headerName}`;
+      }
+      const reusedToken = cachedHostTokens.get(hostKey);
       if (authCfg.instructions) {
         p.log.info(`${color.cyan(found.title || found.name)}: ${authCfg.instructions}`);
       }
       const modeOptions: Array<{ value: string; label: string; hint?: string }> = [
+        ...(authCfg.type === 'oauth2-or-bearer'
+          ? [{ value: 'oauth2', label: 'OAuth 2.1 / OIDC (interactive browser sign-in in IDE)' }]
+          : []),
+        ...(reusedToken
+          ? [{ value: 'reuse', label: `Reuse PAT/token already entered for ${hostKey.split(':')[0]}` }]
+          : []),
         ...(envVal && authCfg.envVar
           ? [{ value: 'env-value', label: `Use $${authCfg.envVar} from current environment`, hint: 'detected' }]
           : []),
-        { value: 'paste', label: `Enter ${authCfg.type === 'api-key' ? 'API key' : 'bearer token'} now` },
+        { value: 'paste', label: `Enter ${authCfg.type === 'api-key' ? 'API key' : 'PAT / bearer token'} now` },
         ...(authCfg.envVar
           ? [{ value: 'env-ref', label: `Reference \${${authCfg.envVar}} placeholder in config` }]
           : []),
-        { value: 'skip', label: 'Skip (configure credentials later)' },
+        ...(authCfg.type !== 'oauth2-or-bearer'
+          ? [{ value: 'skip', label: 'Skip (configure credentials later)' }]
+          : []),
       ];
       const mode = await p.select({
         message: `Configure ${authCfg.type} auth for ${color.cyan(found.title || found.name)} (${headerName})`,
@@ -373,20 +388,24 @@ export async function runSetupCommand(args: SetupArgs = {}): Promise<number> {
         p.cancel('Setup cancelled.');
         return 1;
       }
-      if (mode === 'env-value' && envVal) {
+      if (mode === 'reuse' && reusedToken) {
+        extraHeaders = { [headerName]: `${prefix}${reusedToken}` };
+      } else if (mode === 'env-value' && envVal) {
         extraHeaders = { [headerName]: `${prefix}${envVal}` };
       } else if (mode === 'env-ref' && authCfg.envVar) {
         extraHeaders = { [headerName]: `${prefix}\${${authCfg.envVar}}` };
       } else if (mode === 'paste') {
         const secret = await p.password({
-          message: `Paste ${authCfg.type === 'api-key' ? 'API key' : 'bearer token'} for ${found.title || found.name}`,
+          message: `Paste ${authCfg.type === 'api-key' ? 'API key' : 'PAT / bearer token'} for ${found.title || found.name}`,
         });
         if (p.isCancel(secret)) {
           p.cancel('Setup cancelled.');
           return 1;
         }
-        if (String(secret).trim()) {
-          extraHeaders = { [headerName]: `${prefix}${String(secret).trim()}` };
+        const trimmed = String(secret).trim();
+        if (trimmed) {
+          cachedHostTokens.set(hostKey, trimmed);
+          extraHeaders = { [headerName]: `${prefix}${trimmed}` };
         }
       }
     } else if (authCfg.type === 'custom-headers' && authCfg.headers && authCfg.headers.length > 0) {

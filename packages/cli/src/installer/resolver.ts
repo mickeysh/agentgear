@@ -20,11 +20,16 @@ export function resolveMcpAuthConfig(srv: Pick<McpCatalogServer, 'auth' | 'authC
   }
   const raw = (srv.auth || '').trim().toLowerCase();
   if (!raw || raw === 'none' || raw === 'public') return { type: 'none' };
-  if (raw.includes('oauth') || raw.includes('oidc') || raw.includes('sso')) return { type: 'oauth2' };
+  const hasOauth = raw.includes('oauth') || raw.includes('oidc') || raw.includes('sso');
+  const hasBearer = raw.includes('bearer') || raw.includes('token') || raw.includes('pat');
+  if (hasOauth && hasBearer) {
+    return { type: 'oauth2-or-bearer', headerName: 'Authorization', headerPrefix: 'Bearer ' };
+  }
+  if (hasOauth) return { type: 'oauth2' };
   if (raw.includes('api-key') || raw.includes('apikey') || raw.includes('api_key')) {
     return { type: 'api-key', headerName: 'X-API-Key', headerPrefix: '' };
   }
-  if (raw.includes('bearer') || raw.includes('token') || raw.includes('pat')) {
+  if (hasBearer) {
     return { type: 'bearer', headerName: 'Authorization', headerPrefix: 'Bearer ' };
   }
   return { type: 'none' };
@@ -40,14 +45,15 @@ export function buildAuthHeadersFromEnv(
   const headers: Record<string, string> = {};
   const missingEnvVars: string[] = [];
 
-  if (cfg.type === 'bearer' || cfg.type === 'api-key') {
-    const headerName = cfg.headerName?.trim() || (cfg.type === 'bearer' ? 'Authorization' : 'X-API-Key');
-    const prefix = cfg.headerPrefix !== undefined ? cfg.headerPrefix : cfg.type === 'bearer' ? 'Bearer ' : '';
+  if (cfg.type === 'bearer' || cfg.type === 'oauth2-or-bearer' || cfg.type === 'api-key') {
+    const isBearer = cfg.type === 'bearer' || cfg.type === 'oauth2-or-bearer';
+    const headerName = cfg.headerName?.trim() || (isBearer ? 'Authorization' : 'X-API-Key');
+    const prefix = cfg.headerPrefix !== undefined ? cfg.headerPrefix : isBearer ? 'Bearer ' : '';
     if (cfg.envVar) {
       const val = env[cfg.envVar]?.trim();
       if (val) {
         headers[headerName] = `${prefix}${val}`;
-      } else {
+      } else if (cfg.type !== 'oauth2-or-bearer') {
         missingEnvVars.push(cfg.envVar);
       }
     }

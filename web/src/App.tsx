@@ -138,7 +138,7 @@ export function App() {
   const [newMcpUrl, setNewMcpUrl] = useState('');
   const [newMcpTransport, setNewMcpTransport] = useState('streamable-http');
   const [newMcpCategory, setNewMcpCategory] = useState('');
-  const [newMcpAuthType, setNewMcpAuthType] = useState<'oauth2' | 'bearer' | 'api-key' | 'custom-headers' | 'none'>('oauth2');
+  const [newMcpAuthType, setNewMcpAuthType] = useState<'oauth2' | 'oauth2-or-bearer' | 'bearer' | 'api-key' | 'custom-headers' | 'none'>('oauth2-or-bearer');
   const [newMcpAuthHeader, setNewMcpAuthHeader] = useState('');
   const [newMcpAuthEnvVar, setNewMcpAuthEnvVar] = useState('');
   const [newMcpAuthInstructions, setNewMcpAuthInstructions] = useState('');
@@ -880,6 +880,7 @@ export function App() {
     try {
       const authLabelMap: Record<typeof newMcpAuthType, string> = {
         oauth2: 'OAuth 2.1 (OIDC)',
+        'oauth2-or-bearer': 'OAuth 2.1 (OIDC) or PAT',
         bearer: 'Bearer Token',
         'api-key': 'API Key',
         'custom-headers': 'Custom Headers',
@@ -898,10 +899,10 @@ export function App() {
           : undefined;
       const authConfig = {
         type: newMcpAuthType,
-        ...(newMcpAuthType === 'bearer' || newMcpAuthType === 'api-key'
+        ...(newMcpAuthType === 'bearer' || newMcpAuthType === 'oauth2-or-bearer' || newMcpAuthType === 'api-key'
           ? {
-              headerName: newMcpAuthHeader.trim() || (newMcpAuthType === 'bearer' ? 'Authorization' : 'X-API-Key'),
-              headerPrefix: newMcpAuthType === 'bearer' ? 'Bearer ' : '',
+              headerName: newMcpAuthHeader.trim() || (newMcpAuthType === 'api-key' ? 'X-API-Key' : 'Authorization'),
+              headerPrefix: newMcpAuthType === 'api-key' ? '' : 'Bearer ',
               ...(newMcpAuthEnvVar.trim() ? { envVar: newMcpAuthEnvVar.trim() } : {}),
             }
           : {}),
@@ -2615,8 +2616,9 @@ export function App() {
                     value={newMcpAuthType}
                     onChange={(e) => setNewMcpAuthType(e.target.value as typeof newMcpAuthType)}
                   >
-                    <option value="oauth2">OAuth 2.1 / OIDC</option>
-                    <option value="bearer">Bearer Token</option>
+                    <option value="oauth2-or-bearer">OAuth 2.1 / OIDC or PAT</option>
+                    <option value="oauth2">OAuth 2.1 / OIDC only</option>
+                    <option value="bearer">Bearer Token / PAT only</option>
                     <option value="api-key">API Key Header</option>
                     <option value="custom-headers">Custom Headers</option>
                     <option value="none">None (Open)</option>
@@ -2632,13 +2634,13 @@ export function App() {
                   />
                 </div>
               </div>
-              {(newMcpAuthType === 'bearer' || newMcpAuthType === 'api-key') && (
+              {(newMcpAuthType === 'bearer' || newMcpAuthType === 'oauth2-or-bearer' || newMcpAuthType === 'api-key') && (
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                   <div className="form-field">
                     <label className="nav-section-label" style={{ paddingLeft: 0 }}>Header Name</label>
                     <input
                       className="input mono"
-                      placeholder={newMcpAuthType === 'bearer' ? 'Authorization' : 'X-API-Key'}
+                      placeholder={newMcpAuthType === 'api-key' ? 'X-API-Key' : 'Authorization'}
                       value={newMcpAuthHeader}
                       onChange={(e) => setNewMcpAuthHeader(e.target.value)}
                     />
@@ -2647,7 +2649,7 @@ export function App() {
                     <label className="nav-section-label" style={{ paddingLeft: 0 }}>Env Var (optional)</label>
                     <input
                       className="input mono"
-                      placeholder={newMcpAuthType === 'bearer' ? 'MY_MCP_TOKEN' : 'MY_API_KEY'}
+                      placeholder={newMcpAuthType === 'api-key' ? 'MY_API_KEY' : 'MCP_PAT'}
                       value={newMcpAuthEnvVar}
                       onChange={(e) => setNewMcpAuthEnvVar(e.target.value)}
                     />

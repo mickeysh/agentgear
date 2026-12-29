@@ -226,6 +226,7 @@ test('executeDeploy and executeRemove work end-to-end across multiple agents wit
 
 test('resolveMcpAuthConfig and buildAuthHeadersFromEnv resolve structured and legacy MCP auth options', () => {
   assert.equal(resolveMcpAuthConfig({ auth: 'OAuth 2.1 (OIDC)' }).type, 'oauth2');
+  assert.equal(resolveMcpAuthConfig({ auth: 'OAuth 2.1 or PAT' }).type, 'oauth2-or-bearer');
   assert.equal(resolveMcpAuthConfig({ auth: 'Bearer Token' }).type, 'bearer');
   assert.equal(resolveMcpAuthConfig({ auth: 'API-Key' }).type, 'api-key');
   assert.equal(resolveMcpAuthConfig({ auth: 'None' }).type, 'none');
