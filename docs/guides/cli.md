@@ -32,7 +32,8 @@ agentgear setup --url https://<your-agentgear-host>
 1. **Connect & Authenticate:** Choose **Public catalog only** (no sign-in), **Sign in via browser SSO** (OIDC PKCE loopback flow via `/api/v1/auth/cli/start` unlocking `🔒 Internal` items), or **Sign in with API / Service Token**. Credentials are stored per hub in `~/.config/agentgear/credentials.json` (`0600`).
 2. **Auto-Detect Coding Agents:** Detects installed agents on your workstation (all start unchecked so you never accidentally touch an unintended IDE). After selecting your target agent(s), optionally confirm whether to also apply to all other detected agents/IDEs.
 3. **Searchable Multi-Select for MCPs, Plugins & Skills:** All three catalogs use the same windowed, live-searchable picker (`type to filter`, `↑↓`, `Space` to toggle, `Tab` to filter `All | 🌐 Public | 🔒 Internal | ✓ Selected`, `Ctrl+A` to toggle filtered, `Enter` to confirm) that scales smoothly to 100+ items.
-4. **Dependency Check & Pre-Apply Plan:** Automatically detects MCP servers recommended by selected plugins/skills, deduplicates skills already covered by a chosen plugin bundle, and prints a **Deployment plan** confirmation before writing any files.
+4. **Auth-Aware MCP Configuration:** Inspects each selected MCP server's catalog `authConfig` (`oauth2`, `oauth2-or-bearer`, `bearer`, `api-key`, `custom-headers`, or `none`). For `oauth2-or-bearer` servers, choose between interactive IDE OAuth 2.1 / OIDC sign-in or a PAT / bearer token (pasted once and reused across servers sharing the same gateway host, or read from an environment variable).
+5. **Dependency Check & Pre-Apply Plan:** Automatically detects MCP servers recommended by selected plugins/skills, deduplicates skills already covered by a chosen plugin bundle, and prints a **Deployment plan** confirmation before writing any files.
 
 ---
 
@@ -65,6 +66,7 @@ All config edits are **idempotent and surgical** — unrelated user keys, server
 | `agentgear publish [path]` | Publish one skill, a directory, or an `agentgear.yaml` manifest (auto-drafts for approval if non-publisher) |
 | `agentgear status` | Show active hub, detected agents, and managed MCPs/plugins/skills |
 | `agentgear update` | Pull newer signed versions for all managed items |
+| `agentgear upgrade [--url <hub>] [--yes]` | Check the active hub for a newer CLI version and atomically self-upgrade from `/cli/agentgear.mjs` |
 | `agentgear remove` | Surgically remove managed MCP entries, plugins, and skills |
 
 ### Publishing Skills (`agentgear publish`)
@@ -95,8 +97,18 @@ defaultVisibility: private
 
 If your account does not have direct publisher permissions (`canPublish: false`), or when `--draft` is passed, `agentgear publish` automatically uploads the skill as a personal draft and opens a promotion request in the Hub approval queue (attach context with `--note "..."`).
 
+### Self-Upgrading (`agentgear upgrade`)
+
+On interactive runs, `agentgear` automatically checks the active hub's `/api/v1/info` (cached for 6 hours, 2s timeout, skipped in CI/non-TTY) and prompts to upgrade when a newer version is available. You can also upgrade on demand:
+
+```bash
+agentgear upgrade
+agentgear upgrade --yes
+```
+
 ### Environment Variables
 
 * `AGENTGEAR_URL` — Default Hub URL
 * `AGENTGEAR_TOKEN` — Bearer / Service Token for non-interactive & CI usage
 * `AGENTGEAR_CONFIG_DIR` — Override config/lockfile directory (default: `~/.config/agentgear`)
+* `AGENTGEAR_NO_UPDATE_CHECK` — Set to `1` to disable automatic CLI version checks

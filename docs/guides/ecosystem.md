@@ -5,8 +5,8 @@
 - **Native Official MCP Registry API:** AgentGear exposes `/v0/servers`, `/v0.1/servers`, `/v0.1/servers/:encodedName/versions`, `/v0.1/servers/:encodedName/versions/latest`, `/v0.1/health`, and static `/icons/*` directly.
 - **Unified Merged Catalog:** Responses automatically merge federated upstream servers (`MCP_REGISTRY_URL`), live UI metadata overlays, and hub-registered custom MCP servers — so VS Code (`chat.mcp.gallery.serviceUrl`) and other clients see one consistent catalog from AgentGear.
 - **Flexible Deployment (`mcpRegistry.mode`):** Run standalone (`none`), connect to an existing registry (`external`), or deploy the Official MCP Registry bundled inside the AgentGear Helm chart sharing one PostgreSQL database (`bundled`).
-- **Metadata Overlays:** Operators and admins can enrich titles, descriptions, categories, owners, tags, and operational notes in the right-hand MCP drawer without modifying upstream registry manifests.
-- **Custom MCP Servers:** Click **+ Add MCP Server** on **MCP Catalog** (`POST /api/v1/mcp-catalog`) to register custom Streamable HTTP or SSE MCP servers directly in AgentGear.
+- **Metadata Overlays & Structured Auth (`authConfig`):** Operators and admins can enrich titles, descriptions, categories, owners, tags, operational notes, and structured authentication metadata (`type`: `none`, `oauth2`, `oauth2-or-bearer`, `bearer`, `api-key`, `custom-headers`, plus `headerName`, `headerPrefix`, `envVar`, `instructions`, and `headers[]`) via the Web UI or `PUT /api/v1/mcp-catalog/:name` without modifying upstream registry manifests. The AgentGear CLI reads `authConfig` during `setup` and `install` to prompt for the right credentials or inject headers automatically.
+- **Custom MCP Servers:** Click **+ Add MCP Server** on **MCP Catalog** (`POST /api/v1/mcp-catalog`) to register custom Streamable HTTP or SSE MCP servers with structured auth type selection directly in AgentGear.
 - **Reverse Skill Links:** Skills declaring `metadata.mcp_servers` are automatically cross-linked to their MCP servers.
 
 ---
