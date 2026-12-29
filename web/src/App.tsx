@@ -13,7 +13,6 @@ import {
 import {
   AgentsView,
   DependencyGraphView,
-  SkillEvalsSection,
   type DependencyGraphData,
   type EvalRecordItem,
   type RegisteredAgent,
@@ -31,10 +30,12 @@ import {
 } from './GovernanceViews';
 import { BulkActionBar } from './BulkActionBar';
 import { CommandPalette } from './components/CommandPalette';
-import { SkillDiff } from './SkillDiff';
-import { SkillMarkdown } from './SkillMarkdown';
 import { TagFilterBar } from './TagFilterBar';
+import { AgentInspectorDrawer, RegisterAgentDrawer } from './views/AgentDrawers';
 import { ConnectView } from './views/ConnectView';
+import { AddMcpDrawer, McpInspectorDrawer } from './views/McpInspectorDrawer';
+import { PluginBuilderDrawer, PluginInspectorDrawer } from './views/PluginBuilderDrawer';
+import { SkillInspectorDrawer } from './views/SkillInspectorDrawer';
 import {
   ActivityIcon,
   AgentsIcon,
@@ -2205,1259 +2206,209 @@ export function App() {
         )}
 
         {selectedPlugin && (
-          <aside className="inspector">
-            <div className="inspector-head">
-              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, minWidth: 0 }}>
-                <div className="mcp-icon-fallback">{selectedPlugin.title.slice(0, 2).toUpperCase()}</div>
-                <div style={{ minWidth: 0 }}>
-                  <h3 className="card-title">{selectedPlugin.title}</h3>
-                  <div className="card-slug mono">
-                    {selectedPlugin.name} · v{selectedPlugin.version} · plugin.v1
-                  </div>
-                </div>
-              </div>
-              <button className="btn secondary" onClick={() => setSelectedPlugin(null)}>
-                ✕
-              </button>
-            </div>
-            <div className="inspector-body">
-              <p style={{ margin: 0, color: 'var(--ag-ink-2)', fontSize: 13 }}>{selectedPlugin.description}</p>
-
-              <div>
-                <div className="nav-section-label" style={{ paddingLeft: 0 }}>
-                  Supply-Chain Signature (APS §13 · OCI 1.1 Referrers)
-                </div>
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                    flexWrap: 'wrap',
-                    padding: '10px 12px',
-                    background: 'var(--ag-card-head)',
-                    border: '1px solid var(--ag-line)',
-                    borderRadius: 'var(--ag-radius-sm)',
-                  }}
-                >
-                  <div style={{ fontSize: 12.5, color: 'var(--ag-ink-2)' }}>
-                    {selectedPlugin.signatureDigest ? (
-                      <>
-                        <span className="pill ok" style={{ marginRight: 8 }}>✓ Signed</span>
-                        by <strong>{selectedPlugin.signedBy || selectedPlugin.publishedBy}</strong>
-                      </>
-                    ) : (
-                      <span style={{ color: 'var(--ag-ink-3)' }}>Unsigned</span>
-                    )}
-                  </div>
-                  <button
-                    className="btn secondary"
-                    style={{ padding: '4px 10px', fontSize: 12 }}
-                    onClick={() => void verifyPluginSignature(selectedPlugin.name)}
-                  >
-                    Verify OCI Signature
-                  </button>
-                </div>
-                {pluginVerifyMap[selectedPlugin.name] && (
-                  <div
-                    className={`banner ${pluginVerifyMap[selectedPlugin.name].verified ? 'ok' : 'warn'}`}
-                    style={{ marginTop: 8, fontSize: 12 }}
-                  >
-                    {pluginVerifyMap[selectedPlugin.name].verified
-                      ? `✓ Verified Ed25519 DSSE attestation · signer: ${pluginVerifyMap[selectedPlugin.name].signatures[0]?.signer || 'hub'}`
-                      : `No valid signature referrer found (${pluginVerifyMap[selectedPlugin.name].referrerCount} checked)`}
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <div className="nav-section-label" style={{ paddingLeft: 0 }}>
-                  OCI Artifact Reference
-                </div>
-                <pre className="code-box">{selectedPlugin.ociRef}</pre>
-                <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
-                  <button className="btn secondary" onClick={() => copyText('plug-oci', selectedPlugin.ociRef)}>
-                    {copiedKey === 'plug-oci' ? 'Copied ✓' : 'Copy OCI Ref'}
-                  </button>
-                  <button
-                    className="btn secondary"
-                    onClick={() =>
-                      copyText(
-                        'plug-cli',
-                        `claude plugin install ${selectedPlugin.name}@${info?.marketplaceName || 'agentgear'}`
-                      )
-                    }
-                  >
-                    {copiedKey === 'plug-cli' ? 'Copied ✓' : 'Copy Claude Install'}
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <div className="nav-section-label" style={{ paddingLeft: 0 }}>
-                  Bundled Skills ({selectedPlugin.skills.length})
-                </div>
-                <div className="chips" style={{ marginTop: 6 }}>
-                  {selectedPlugin.skills.map((sk) => (
-                    <span className="chip skill mono" key={sk}>
-                      {sk}
-                    </span>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <div className="nav-section-label" style={{ paddingLeft: 0 }}>
-                  Required MCP Servers ({selectedPlugin.mcpServers.length})
-                </div>
-                <div className="chips" style={{ marginTop: 6 }}>
-                  {selectedPlugin.mcpServers.length === 0 ? (
-                    <span style={{ fontSize: 12, color: 'var(--ag-ink-3)' }}>None declared</span>
-                  ) : (
-                    selectedPlugin.mcpServers.map((m) => (
-                      <span className="chip mcp mono" key={m}>
-                        {m}
-                      </span>
-                    ))
-                  )}
-                </div>
-              </div>
-
-              <div>
-                <div className="nav-section-label" style={{ paddingLeft: 0 }}>
-                  Visibility
-                </div>
-                <div
-                  style={{
-                    padding: '10px 12px',
-                    background: 'var(--ag-card-head)',
-                    border: '1px solid var(--ag-line)',
-                    borderRadius: 'var(--ag-radius-sm)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <div style={{ fontSize: 12.5, color: 'var(--ag-ink-2)' }}>
-                    {selectedPlugin.isPublic ? (
-                      <>
-                        <span className="pill ok" style={{ marginRight: 8 }}>🌐 Public</span>
-                        Open to everyone
-                      </>
-                    ) : (
-                      <>
-                        <span className="pill warn" style={{ marginRight: 8 }}>🔒 Internal</span>
-                        Admins &amp; Operators only
-                      </>
-                    )}
-                  </div>
-                  {me?.canPublish && (
-                    <button
-                      className="btn secondary"
-                      style={{ padding: '4px 10px', fontSize: 12 }}
-                      disabled={savingVisibility}
-                      onClick={() => void toggleEntityVisibility('plugin', selectedPlugin.name, !selectedPlugin.isPublic)}
-                    >
-                      {savingVisibility ? 'Saving...' : selectedPlugin.isPublic ? 'Make Internal' : 'Make Public'}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {me?.canPublish && (
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 'auto', paddingTop: 12 }}>
-                  <button
-                    className="btn"
-                    onClick={() => {
-                      setPluginName(selectedPlugin.name);
-                      setPluginTitle(selectedPlugin.title);
-                      setPluginDesc(selectedPlugin.description);
-                      setPluginSkills(selectedPlugin.skills);
-                      setPluginIsPublic(Boolean(selectedPlugin.isPublic));
-                      setSelectedPlugin(null);
-                      setShowPluginBuilder(true);
-                    }}
-                  >
-                    Edit / Publish New Version
-                  </button>
-                </div>
-              )}
-            </div>
-          </aside>
+          <PluginInspectorDrawer
+            selectedPlugin={selectedPlugin}
+            me={me}
+            info={info}
+            pluginVerifyMap={pluginVerifyMap}
+            savingVisibility={savingVisibility}
+            copiedKey={copiedKey}
+            onClose={() => setSelectedPlugin(null)}
+            onVerifySignature={verifyPluginSignature}
+            onCopyText={copyText}
+            onToggleVisibility={toggleEntityVisibility}
+            onEditPlugin={(plugin) => {
+              setPluginName(plugin.name);
+              setPluginTitle(plugin.title);
+              setPluginDesc(plugin.description);
+              setPluginSkills(plugin.skills);
+              setPluginIsPublic(Boolean(plugin.isPublic));
+              setSelectedPlugin(null);
+              setShowPluginBuilder(true);
+            }}
+          />
         )}
 
         {selectedAgent && (
-          <aside className="inspector">
-            <div className="inspector-head">
-              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, minWidth: 0 }}>
-                <div className="mcp-icon-fallback">{selectedAgent.name.slice(0, 2).toUpperCase()}</div>
-                <div style={{ minWidth: 0 }}>
-                  <h3 className="card-title">{selectedAgent.name}</h3>
-                  <div className="card-slug mono">
-                    {selectedAgent.id} · v{selectedAgent.version}
-                  </div>
-                </div>
-              </div>
-              <button className="btn secondary" onClick={() => setSelectedAgent(null)}>
-                ✕
-              </button>
-            </div>
-            <div className="inspector-body">
-              <p style={{ margin: 0, color: 'var(--ag-ink-2)', fontSize: 13 }}>
-                {selectedAgent.description || 'Registered A2A AgentCard endpoint.'}
-              </p>
-
-              <div>
-                <div className="nav-section-label" style={{ paddingLeft: 0 }}>
-                  Visibility
-                </div>
-                <div
-                  style={{
-                    padding: '10px 12px',
-                    background: 'var(--ag-card-head)',
-                    border: '1px solid var(--ag-line)',
-                    borderRadius: 'var(--ag-radius-sm)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <div style={{ fontSize: 12.5, color: 'var(--ag-ink-2)' }}>
-                    {selectedAgent.isPublic ? (
-                      <>
-                        <span className="pill ok" style={{ marginRight: 8 }}>🌐 Public</span>
-                        Open to everyone
-                      </>
-                    ) : (
-                      <>
-                        <span className="pill warn" style={{ marginRight: 8 }}>🔒 Internal</span>
-                        Admins &amp; Operators only
-                      </>
-                    )}
-                  </div>
-                  {me?.canPublish && (
-                    <button
-                      className="btn secondary"
-                      style={{ padding: '4px 10px', fontSize: 12 }}
-                      disabled={savingVisibility}
-                      onClick={() => void toggleEntityVisibility('agent', selectedAgent.id, !selectedAgent.isPublic)}
-                    >
-                      {savingVisibility ? 'Saving...' : selectedAgent.isPublic ? 'Make Internal' : 'Make Public'}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div>
-                <div className="nav-section-label" style={{ paddingLeft: 0 }}>
-                  Endpoint URL
-                </div>
-                <pre className="code-box">{selectedAgent.url}</pre>
-                <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
-                  <a
-                    className="btn secondary"
-                    href={`/api/v1/agents/${encodeURIComponent(selectedAgent.id)}/agent-card.json`}
-                    target="_blank"
-                    rel="noreferrer"
-                    style={{ textDecoration: 'none' }}
-                  >
-                    Open agent-card.json ↗
-                  </a>
-                  <button
-                    className="btn secondary"
-                    onClick={() =>
-                      copyText('agent-card', JSON.stringify(selectedAgent.agentCard, null, 2))
-                    }
-                  >
-                    {copiedKey === 'agent-card' ? 'Copied ✓' : 'Copy AgentCard JSON'}
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <div className="nav-section-label" style={{ paddingLeft: 0 }}>
-                  Consumed Skills ({selectedAgent.skills.length})
-                </div>
-                <div className="chips" style={{ marginTop: 6 }}>
-                  {selectedAgent.skills.length === 0 ? (
-                    <span style={{ fontSize: 12, color: 'var(--ag-ink-3)' }}>None linked</span>
-                  ) : (
-                    selectedAgent.skills.map((s) => (
-                      <span className="chip skill mono" key={s}>
-                        {s}
-                      </span>
-                    ))
-                  )}
-                </div>
-              </div>
-
-              <div>
-                <div className="nav-section-label" style={{ paddingLeft: 0 }}>
-                  Consumed MCP Servers ({selectedAgent.mcpServers.length})
-                </div>
-                <div className="chips" style={{ marginTop: 6 }}>
-                  {selectedAgent.mcpServers.length === 0 ? (
-                    <span style={{ fontSize: 12, color: 'var(--ag-ink-3)' }}>None linked</span>
-                  ) : (
-                    selectedAgent.mcpServers.map((m) => (
-                      <span className="chip mcp mono" key={m}>
-                        {m}
-                      </span>
-                    ))
-                  )}
-                </div>
-              </div>
-
-              <div>
-                <div className="nav-section-label" style={{ paddingLeft: 0 }}>
-                  A2A AgentCard Document
-                </div>
-                <pre className="code-box" style={{ maxHeight: 220, overflowY: 'auto' }}>
-                  {JSON.stringify(selectedAgent.agentCard, null, 2)}
-                </pre>
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginTop: 'auto', paddingTop: 12 }}>
-                {me?.canPublish ? (
-                  <button
-                    className="btn secondary"
-                    onClick={() => {
-                      setAgentImportUrl('');
-                      setAgentName(selectedAgent.name);
-                      setAgentUrl(selectedAgent.url);
-                      setAgentDesc(selectedAgent.description);
-                      setAgentSkills(selectedAgent.skills);
-                      setAgentMcps(selectedAgent.mcpServers);
-                      setSelectedAgent(null);
-                      setShowAgentDrawer(true);
-                    }}
-                  >
-                    Edit Agent
-                  </button>
-                ) : (
-                  <span />
-                )}
-                {me?.isAdmin && (
-                  <button className="btn danger" onClick={() => void deleteAgentById(selectedAgent.id)}>
-                    Delete Agent
-                  </button>
-                )}
-              </div>
-            </div>
-          </aside>
+          <AgentInspectorDrawer
+            selectedAgent={selectedAgent}
+            me={me}
+            savingVisibility={savingVisibility}
+            copiedKey={copiedKey}
+            onClose={() => setSelectedAgent(null)}
+            onToggleVisibility={toggleEntityVisibility}
+            onCopyText={copyText}
+            onEditAgent={(agent) => {
+              setAgentImportUrl('');
+              setAgentName(agent.name);
+              setAgentUrl(agent.url);
+              setAgentDesc(agent.description);
+              setAgentSkills(agent.skills);
+              setAgentMcps(agent.mcpServers);
+              setSelectedAgent(null);
+              setShowAgentDrawer(true);
+            }}
+            onDeleteAgent={deleteAgentById}
+          />
         )}
 
         {showAddMcpDrawer && me?.canPublish && (
-          <aside className="inspector">
-            <div className="inspector-head">
-              <div style={{ minWidth: 0 }}>
-                <h3 className="card-title">Add MCP Server</h3>
-                <div className="card-slug mono">Register custom Streamable HTTP / SSE MCP server</div>
-              </div>
-              <button className="btn secondary" onClick={() => setShowAddMcpDrawer(false)}>
-                ✕
-              </button>
-            </div>
-            <div className="inspector-body">
-              <div className="form-field">
-                <label className="nav-section-label" style={{ paddingLeft: 0 }}>Server ID (Canonical Name)</label>
-                <input
-                  className="input mono"
-                  placeholder="e.g. io.example/my-mcp-server"
-                  value={newMcpName}
-                  onChange={(e) => setNewMcpName(e.target.value)}
-                />
-              </div>
-              <div className="form-field">
-                <label className="nav-section-label" style={{ paddingLeft: 0 }}>Display Title</label>
-                <input
-                  className="input"
-                  placeholder="e.g. My MCP Server"
-                  value={newMcpTitle}
-                  onChange={(e) => setNewMcpTitle(e.target.value)}
-                />
-              </div>
-              <div className="form-field">
-                <label className="nav-section-label" style={{ paddingLeft: 0 }}>Remote Endpoint URL</label>
-                <input
-                  className="input mono"
-                  placeholder="https://mcp.example.com/server"
-                  value={newMcpUrl}
-                  onChange={(e) => setNewMcpUrl(e.target.value)}
-                />
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                <div className="form-field">
-                  <label className="nav-section-label" style={{ paddingLeft: 0 }}>Transport</label>
-                  <select className="input" value={newMcpTransport} onChange={(e) => setNewMcpTransport(e.target.value)}>
-                    <option value="streamable-http">streamable-http</option>
-                    <option value="sse">sse</option>
-                  </select>
-                </div>
-                <div className="form-field">
-                  <label className="nav-section-label" style={{ paddingLeft: 0 }}>Category</label>
-                  <input
-                    className="input"
-                    placeholder="e.g. observability, storage"
-                    value={newMcpCategory}
-                    onChange={(e) => setNewMcpCategory(e.target.value)}
-                  />
-                </div>
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                <div className="form-field">
-                  <label className="nav-section-label" style={{ paddingLeft: 0 }}>Auth Type</label>
-                  <select
-                    className="input"
-                    value={newMcpAuthType}
-                    onChange={(e) => setNewMcpAuthType(e.target.value as typeof newMcpAuthType)}
-                  >
-                    <option value="oauth2-or-bearer">OAuth 2.1 / OIDC or PAT</option>
-                    <option value="oauth2">OAuth 2.1 / OIDC only</option>
-                    <option value="bearer">Bearer Token / PAT only</option>
-                    <option value="api-key">API Key Header</option>
-                    <option value="custom-headers">Custom Headers</option>
-                    <option value="none">None (Open)</option>
-                  </select>
-                </div>
-                <div className="form-field">
-                  <label className="nav-section-label" style={{ paddingLeft: 0 }}>Owner</label>
-                  <input
-                    className="input"
-                    placeholder="Platform Team"
-                    value={newMcpOwner}
-                    onChange={(e) => setNewMcpOwner(e.target.value)}
-                  />
-                </div>
-              </div>
-              {(newMcpAuthType === 'bearer' || newMcpAuthType === 'oauth2-or-bearer' || newMcpAuthType === 'api-key') && (
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                  <div className="form-field">
-                    <label className="nav-section-label" style={{ paddingLeft: 0 }}>Header Name</label>
-                    <input
-                      className="input mono"
-                      placeholder={newMcpAuthType === 'api-key' ? 'X-API-Key' : 'Authorization'}
-                      value={newMcpAuthHeader}
-                      onChange={(e) => setNewMcpAuthHeader(e.target.value)}
-                    />
-                  </div>
-                  <div className="form-field">
-                    <label className="nav-section-label" style={{ paddingLeft: 0 }}>Env Var (optional)</label>
-                    <input
-                      className="input mono"
-                      placeholder={newMcpAuthType === 'api-key' ? 'MY_API_KEY' : 'MCP_PAT'}
-                      value={newMcpAuthEnvVar}
-                      onChange={(e) => setNewMcpAuthEnvVar(e.target.value)}
-                    />
-                  </div>
-                </div>
-              )}
-              {newMcpAuthType === 'custom-headers' && (
-                <div className="form-field">
-                  <label className="nav-section-label" style={{ paddingLeft: 0 }}>Headers (Header=ENV_VAR, comma-separated)</label>
-                  <input
-                    className="input mono"
-                    placeholder="X-Tenant-ID=TENANT_ID, X-API-Key=API_KEY"
-                    value={newMcpAuthCustomHeaders}
-                    onChange={(e) => setNewMcpAuthCustomHeaders(e.target.value)}
-                  />
-                </div>
-              )}
-              {newMcpAuthType !== 'none' && (
-                <div className="form-field">
-                  <label className="nav-section-label" style={{ paddingLeft: 0 }}>Auth Setup Hint (optional)</label>
-                  <input
-                    className="input"
-                    placeholder="e.g. Generate a personal access token in Settings -> API Keys"
-                    value={newMcpAuthInstructions}
-                    onChange={(e) => setNewMcpAuthInstructions(e.target.value)}
-                  />
-                </div>
-              )}
-              <div className="form-field">
-                <label className="nav-section-label" style={{ paddingLeft: 0 }}>Icon URL (optional)</label>
-                <input
-                  className="input mono"
-                  placeholder="https://example.com/icon.png"
-                  value={newMcpIconUrl}
-                  onChange={(e) => setNewMcpIconUrl(e.target.value)}
-                />
-              </div>
-              <div className="form-field">
-                <label className="nav-section-label" style={{ paddingLeft: 0 }}>Tags (comma-separated)</label>
-                <input
-                  className="input mono"
-                  placeholder="kubernetes, ops, metrics"
-                  value={newMcpTags}
-                  onChange={(e) => setNewMcpTags(e.target.value)}
-                />
-              </div>
-              <div className="form-field">
-                <label className="nav-section-label" style={{ paddingLeft: 0 }}>Description</label>
-                <textarea
-                  className="textarea"
-                  style={{ minHeight: 72 }}
-                  placeholder="What tools and capabilities does this MCP server expose?"
-                  value={newMcpDesc}
-                  onChange={(e) => setNewMcpDesc(e.target.value)}
-                />
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 'auto', paddingTop: 12 }}>
-                <button className="btn secondary" onClick={() => setShowAddMcpDrawer(false)}>
-                  Cancel
-                </button>
-                <button className="btn" disabled={savingNewMcp} onClick={() => void addCustomMcpServer()}>
-                  {savingNewMcp ? 'Saving...' : 'Add MCP Server'}
-                </button>
-              </div>
-            </div>
-          </aside>
+          <AddMcpDrawer
+            newMcpName={newMcpName}
+            newMcpTitle={newMcpTitle}
+            newMcpUrl={newMcpUrl}
+            newMcpTransport={newMcpTransport}
+            newMcpCategory={newMcpCategory}
+            newMcpAuthType={newMcpAuthType}
+            newMcpAuthHeader={newMcpAuthHeader}
+            newMcpAuthEnvVar={newMcpAuthEnvVar}
+            newMcpAuthInstructions={newMcpAuthInstructions}
+            newMcpAuthCustomHeaders={newMcpAuthCustomHeaders}
+            newMcpOwner={newMcpOwner}
+            newMcpIconUrl={newMcpIconUrl}
+            newMcpTags={newMcpTags}
+            newMcpDesc={newMcpDesc}
+            savingNewMcp={savingNewMcp}
+            onClose={() => setShowAddMcpDrawer(false)}
+            onChangeName={setNewMcpName}
+            onChangeTitle={setNewMcpTitle}
+            onChangeUrl={setNewMcpUrl}
+            onChangeTransport={setNewMcpTransport}
+            onChangeCategory={setNewMcpCategory}
+            onChangeAuthType={setNewMcpAuthType}
+            onChangeAuthHeader={setNewMcpAuthHeader}
+            onChangeAuthEnvVar={setNewMcpAuthEnvVar}
+            onChangeAuthInstructions={setNewMcpAuthInstructions}
+            onChangeAuthCustomHeaders={setNewMcpAuthCustomHeaders}
+            onChangeOwner={setNewMcpOwner}
+            onChangeIconUrl={setNewMcpIconUrl}
+            onChangeTags={setNewMcpTags}
+            onChangeDesc={setNewMcpDesc}
+            onSubmit={addCustomMcpServer}
+          />
         )}
 
         {showAgentDrawer && me?.canPublish && (
-          <aside className="inspector">
-            <div className="inspector-head">
-              <div style={{ minWidth: 0 }}>
-                <h3 className="card-title">Register / Import A2A Agent</h3>
-                <div className="card-slug mono">/.well-known/agent-card.json</div>
-              </div>
-              <button className="btn secondary" onClick={() => setShowAgentDrawer(false)}>
-                ✕
-              </button>
-            </div>
-            <div className="inspector-body">
-              <div className="form-field">
-                <label className="nav-section-label" style={{ paddingLeft: 0 }}>
-                  Import from A2A AgentCard URL (optional)
-                </label>
-                <input
-                  className="input mono"
-                  placeholder="https://my-agent.example.com"
-                  value={agentImportUrl}
-                  onChange={(e) => setAgentImportUrl(e.target.value)}
-                />
-              </div>
-
-              <div className="form-field">
-                <label className="nav-section-label" style={{ paddingLeft: 0 }}>
-                  Agent Name
-                </label>
-                <input
-                  className="input"
-                  placeholder="e.g. Ops Assistant (auto-filled on import)"
-                  value={agentName}
-                  onChange={(e) => setAgentName(e.target.value)}
-                />
-              </div>
-
-              <div className="form-field">
-                <label className="nav-section-label" style={{ paddingLeft: 0 }}>
-                  Endpoint URL
-                </label>
-                <input
-                  className="input mono"
-                  placeholder="https://my-agent.example.com"
-                  value={agentUrl}
-                  onChange={(e) => setAgentUrl(e.target.value)}
-                />
-              </div>
-
-              <div className="form-field">
-                <label className="nav-section-label" style={{ paddingLeft: 0 }}>
-                  Description
-                </label>
-                <textarea
-                  className="textarea"
-                  style={{ minHeight: 72 }}
-                  placeholder="What does this agent do?"
-                  value={agentDesc}
-                  onChange={(e) => setAgentDesc(e.target.value)}
-                />
-              </div>
-
-              <div>
-                <div className="nav-section-label" style={{ paddingLeft: 0 }}>
-                  Link Consumed Skills ({agentSkills.length})
-                </div>
-                <div className="chips" style={{ marginTop: 6 }}>
-                  {catalog.map((s) => {
-                    const active = agentSkills.includes(s.name);
-                    return (
-                      <button
-                        key={s.name}
-                        type="button"
-                        className={`filter-pill mono ${active ? 'active' : ''}`}
-                        onClick={() =>
-                          setAgentSkills((prev) =>
-                            prev.includes(s.name) ? prev.filter((x) => x !== s.name) : [...prev, s.name]
-                          )
-                        }
-                      >
-                        {active ? '✓ ' : '+ '}
-                        {s.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {mcpCatalog.length > 0 && (
-                <div>
-                  <div className="nav-section-label" style={{ paddingLeft: 0 }}>
-                    Link Consumed MCP Servers ({agentMcps.length})
-                  </div>
-                  <div className="chips" style={{ marginTop: 6 }}>
-                    {mcpCatalog.map((m) => {
-                      const active = agentMcps.includes(m.name);
-                      return (
-                        <button
-                          key={m.name}
-                          type="button"
-                          className={`filter-pill mono ${active ? 'active' : ''}`}
-                          onClick={() =>
-                            setAgentMcps((prev) =>
-                              prev.includes(m.name) ? prev.filter((x) => x !== m.name) : [...prev, m.name]
-                            )
-                          }
-                        >
-                          {active ? '✓ ' : '+ '}
-                          {m.name.split('/').pop()}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 'auto', paddingTop: 12 }}>
-                <button className="btn secondary" onClick={() => setShowAgentDrawer(false)}>
-                  Cancel
-                </button>
-                <button className="btn" disabled={savingAgent} onClick={() => void registerAgentSubmit()}>
-                  {savingAgent ? 'Saving...' : 'Save Agent'}
-                </button>
-              </div>
-            </div>
-          </aside>
+          <RegisterAgentDrawer
+            catalog={catalog}
+            mcpCatalog={mcpCatalog}
+            agentImportUrl={agentImportUrl}
+            agentName={agentName}
+            agentUrl={agentUrl}
+            agentDesc={agentDesc}
+            agentSkills={agentSkills}
+            agentMcps={agentMcps}
+            savingAgent={savingAgent}
+            onClose={() => setShowAgentDrawer(false)}
+            onChangeImportUrl={setAgentImportUrl}
+            onChangeName={setAgentName}
+            onChangeUrl={setAgentUrl}
+            onChangeDesc={setAgentDesc}
+            onToggleSkill={(name) =>
+              setAgentSkills((prev) =>
+                prev.includes(name) ? prev.filter((x) => x !== name) : [...prev, name]
+              )
+            }
+            onToggleMcp={(name) =>
+              setAgentMcps((prev) =>
+                prev.includes(name) ? prev.filter((x) => x !== name) : [...prev, name]
+              )
+            }
+            onSubmit={registerAgentSubmit}
+          />
         )}
 
         {showPluginBuilder && me?.canPublish && (
-          <aside className="inspector">
-            <div className="inspector-head">
-              <div style={{ minWidth: 0 }}>
-                <h3 className="card-title">New Plugin Bundle</h3>
-                <div className="card-slug mono">application/vnd.agentpackage.plugin.v1</div>
-              </div>
-              <button className="btn secondary" onClick={() => setShowPluginBuilder(false)}>
-                ✕
-              </button>
-            </div>
-            <div className="inspector-body">
-              <p style={{ margin: 0, color: 'var(--ag-ink-2)', fontSize: 13 }}>
-                Package related published skills into a single immutable, Ed25519-signed OCI{' '}
-                <code className="md-inline-code">plugin.v1</code> bundle installable in 1 click.
-              </p>
-
-              <div className="form-field">
-                <label className="nav-section-label" style={{ paddingLeft: 0 }}>
-                  Bundle Slug
-                </label>
-                <input
-                  className="input mono"
-                  placeholder="e.g. ops-toolkit"
-                  value={pluginName}
-                  onChange={(e) => setPluginName(e.target.value)}
-                />
-              </div>
-
-              <div className="form-field">
-                <label className="nav-section-label" style={{ paddingLeft: 0 }}>
-                  Display Title
-                </label>
-                <input
-                  className="input"
-                  placeholder="e.g. Operations Toolkit"
-                  value={pluginTitle}
-                  onChange={(e) => setPluginTitle(e.target.value)}
-                />
-              </div>
-
-              <div className="form-field">
-                <label className="nav-section-label" style={{ paddingLeft: 0 }}>
-                  Description
-                </label>
-                <textarea
-                  className="textarea"
-                  style={{ minHeight: 80 }}
-                  placeholder="Short description of this multi-skill plugin bundle"
-                  value={pluginDesc}
-                  onChange={(e) => setPluginDesc(e.target.value)}
-                />
-              </div>
-
-              <div>
-                <div className="nav-section-label" style={{ paddingLeft: 0 }}>
-                  Select Published Skills ({pluginSkills.length} selected)
-                </div>
-                <div className="chips" style={{ marginTop: 8 }}>
-                  {catalog.map((s) => {
-                    const active = pluginSkills.includes(s.name);
-                    return (
-                      <button
-                        key={s.name}
-                        type="button"
-                        className={`filter-pill mono ${active ? 'active' : ''}`}
-                        onClick={() =>
-                          setPluginSkills((prev) =>
-                            prev.includes(s.name) ? prev.filter((x) => x !== s.name) : [...prev, s.name]
-                          )
-                        }
-                      >
-                        {active ? '✓ ' : '+ '}
-                        {s.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--ag-ink-2)', cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={pluginIsPublic}
-                  onChange={(e) => setPluginIsPublic(e.target.checked)}
-                />
-                Make public (visible to everyone; unchecked = Admins &amp; Operators only)
-              </label>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 'auto', paddingTop: 12 }}>
-                <button className="btn secondary" onClick={() => setShowPluginBuilder(false)}>
-                  Cancel
-                </button>
-                <button className="btn" disabled={publishingPlugin} onClick={() => void publishPluginBundle()}>
-                  {publishingPlugin ? 'Building & Signing...' : 'Build, Sign & Push plugin.v1'}
-                </button>
-              </div>
-            </div>
-          </aside>
+          <PluginBuilderDrawer
+            catalog={catalog}
+            pluginName={pluginName}
+            pluginTitle={pluginTitle}
+            pluginDesc={pluginDesc}
+            pluginSkills={pluginSkills}
+            pluginIsPublic={pluginIsPublic}
+            publishingPlugin={publishingPlugin}
+            onClose={() => setShowPluginBuilder(false)}
+            onChangeName={setPluginName}
+            onChangeTitle={setPluginTitle}
+            onChangeDesc={setPluginDesc}
+            onToggleSkill={(name) =>
+              setPluginSkills((prev) =>
+                prev.includes(name) ? prev.filter((x) => x !== name) : [...prev, name]
+              )
+            }
+            onChangeIsPublic={setPluginIsPublic}
+            onSubmit={publishPluginBundle}
+          />
         )}
 
         {selected && (
-          <aside className="inspector">
-            <div className="inspector-head">
-              <div style={{ minWidth: 0 }}>
-                <h3 className="card-title">{selected.title}</h3>
-                <div className="card-slug mono">
-                  {selected.name} · v{selected.latestVersion} · {selected.origin}
-                </div>
-              </div>
-              <button className="btn secondary" onClick={() => setSelected(null)}>
-                ✕
-              </button>
-            </div>
-            <div className="inspector-body">
-              <p style={{ margin: 0, color: 'var(--ag-ink-2)', fontSize: 13 }}>{selected.description}</p>
-
-              <div className="chips">
-                {selected.mcpServers.map((m) => (
-                  <span className="chip mcp mono" key={m}>
-                    {m}
-                  </span>
-                ))}
-                {selected.tags.map((t) => (
-                  <span className="chip" key={t}>
-                    #{t}
-                  </span>
-                ))}
-              </div>
-
-              <div>
-                <div className="nav-section-label" style={{ paddingLeft: 0 }}>
-                  Supply-Chain Signature (APS §13 · OCI 1.1 Referrers)
-                </div>
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                    flexWrap: 'wrap',
-                    padding: '10px 12px',
-                    background: 'var(--ag-card-head)',
-                    border: '1px solid var(--ag-line)',
-                    borderRadius: 'var(--ag-radius-sm)',
-                  }}
-                >
-                  <div style={{ fontSize: 12.5, color: 'var(--ag-ink-2)' }}>
-                    {selected.signatureDigest ? (
-                      <>
-                        <span className="pill ok" style={{ marginRight: 8 }}>✓ Signed</span>
-                        by <strong>{selected.signedBy || 'hub'}</strong>
-                      </>
-                    ) : (
-                      <span style={{ color: 'var(--ag-ink-3)' }}>Unsigned legacy release</span>
-                    )}
-                  </div>
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <button
-                      className="btn secondary"
-                      style={{ padding: '4px 10px', fontSize: 12 }}
-                      disabled={verifyingSig}
-                      onClick={() => void verifySkillSignature(selected.name)}
-                    >
-                      {verifyingSig ? 'Verifying...' : 'Verify OCI Signature'}
-                    </button>
-                    {me?.canPublish && !selected.signatureDigest && (
-                      <button
-                        className="btn"
-                        style={{ padding: '4px 10px', fontSize: 12 }}
-                        disabled={signingSkill}
-                        onClick={() => void signSkillNow(selected)}
-                      >
-                        {signingSkill ? 'Signing...' : 'Sign Now'}
-                      </button>
-                    )}
-                  </div>
-                </div>
-                {sigReport && (
-                  <div className={`banner ${sigReport.verified ? 'ok' : 'warn'}`} style={{ marginTop: 8, fontSize: 12 }}>
-                    {sigReport.verified ? (
-                      <>
-                        ✓ Verified Ed25519 DSSE attestation via OCI 1.1 Referrer · signer:{' '}
-                        <strong>{sigReport.signatures.find((s) => s.verified)?.signer}</strong> · key:{' '}
-                        <span className="mono">{sigReport.signatures.find((s) => s.verified)?.keyId?.slice(0, 19)}…</span>
-                      </>
-                    ) : (
-                      <>No valid signature referrer found in OCI registry ({sigReport.referrerCount} referrers checked).</>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <div className="nav-section-label" style={{ paddingLeft: 0 }}>
-                  Visibility
-                </div>
-                <div
-                  style={{
-                    padding: '10px 12px',
-                    background: 'var(--ag-card-head)',
-                    border: '1px solid var(--ag-line)',
-                    borderRadius: 'var(--ag-radius-sm)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <div style={{ fontSize: 12.5, color: 'var(--ag-ink-2)' }}>
-                    {selected.isPublic ? (
-                      <>
-                        <span className="pill ok" style={{ marginRight: 8 }}>🌐 Public</span>
-                        Open to everyone
-                      </>
-                    ) : (
-                      <>
-                        <span className="pill warn" style={{ marginRight: 8 }}>🔒 Internal</span>
-                        Admins &amp; Operators only
-                      </>
-                    )}
-                  </div>
-                  {me?.canPublish && (
-                    <button
-                      className="btn secondary"
-                      style={{ padding: '4px 10px', fontSize: 12 }}
-                      disabled={savingVisibility}
-                      onClick={() => void toggleEntityVisibility('skill', selected.name, !selected.isPublic)}
-                    >
-                      {savingVisibility ? 'Saving...' : selected.isPublic ? 'Make Internal' : 'Make Public'}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <SkillEvalsSection
-                evals={selectedEvals}
-                canAttach={Boolean(me?.canPublish)}
-                onAttach={attachSkillEval}
-              />
-
-              {me?.isAdmin && (
-                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                  <button className="btn danger" onClick={() => void deprecateSelectedSkill(selected)}>
-                    Deprecate Skill
-                  </button>
-                </div>
-              )}
-
-              <div>
-                <div className="nav-section-label" style={{ paddingLeft: 0 }}>
-                  OCI Artifact Reference
-                </div>
-                <pre className="code-box">{selected.ociRef}</pre>
-                <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-                  <button className="btn secondary" onClick={() => copyText('oci', selected.ociRef)}>
-                    {copiedKey === 'oci' ? 'Copied!' : 'Copy OCI Ref'}
-                  </button>
-                  <button
-                    className="btn secondary"
-                    onClick={() =>
-                      copyText('install', `claude plugin install ${selected.name}@${info?.marketplaceName || 'agentgear'}`)
-                    }
-                  >
-                    {copiedKey === 'install' ? 'Copied!' : 'Copy Claude Install'}
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <div className="nav-section-label" style={{ paddingLeft: 0 }}>
-                  Files ({selectedFiles.length})
-                </div>
-                <div className="chips">
-                  {selectedFiles.map((f) => (
-                    <span className="chip mono" key={f}>
-                      {f}
-                    </span>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                  <div className="nav-section-label" style={{ padding: 0 }}>
-                    Playbook (SKILL.md)
-                  </div>
-                  <button
-                    className="btn secondary"
-                    style={{ padding: '3px 9px', fontSize: 11.5 }}
-                    onClick={() => setShowRawMd((v) => !v)}
-                  >
-                    {showRawMd ? 'Rendered View' : 'Raw Markdown'}
-                  </button>
-                </div>
-                {loadingDetail ? (
-                  <div className="banner">Loading verified SKILL.md...</div>
-                ) : showRawMd ? (
-                  <pre className="code-box">{selectedMd}</pre>
-                ) : (
-                  <SkillMarkdown content={selectedMd} />
-                )}
-              </div>
-
-              {selectedVersions.length > 0 && (
-                <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                    <div className="nav-section-label" style={{ padding: 0 }}>
-                      Published Versions ({selectedVersions.length})
-                    </div>
-                    {diffBaseVer && (
-                      <button
-                        className="btn secondary"
-                        style={{ padding: '2px 8px', fontSize: 11 }}
-                        onClick={() => {
-                          setDiffBaseVer('');
-                          setDiffTargetVer('');
-                        }}
-                      >
-                        Close Diff
-                      </button>
-                    )}
-                  </div>
-
-                  {selectedVersions.length > 1 && (
-                    <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 10, flexWrap: 'wrap' }}>
-                      <select
-                        className="input mono"
-                        style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}
-                        value={diffBaseVer || selectedVersions[1]?.version || ''}
-                        onChange={(e) =>
-                          void loadSkillDiff(
-                            selected.name,
-                            e.target.value,
-                            diffTargetVer || selectedVersions[0].version
-                          )
-                        }
-                      >
-                        {selectedVersions.map((v) => (
-                          <option key={v.version} value={v.version}>
-                            v{v.version}
-                          </option>
-                        ))}
-                      </select>
-                      <span style={{ color: 'var(--ag-ink-3)', fontSize: 12 }}>→</span>
-                      <select
-                        className="input mono"
-                        style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}
-                        value={diffTargetVer || selectedVersions[0]?.version || ''}
-                        onChange={(e) =>
-                          void loadSkillDiff(
-                            selected.name,
-                            diffBaseVer || selectedVersions[1]?.version || selectedVersions[0].version,
-                            e.target.value
-                          )
-                        }
-                      >
-                        {selectedVersions.map((v) => (
-                          <option key={v.version} value={v.version}>
-                            v{v.version}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        className="btn secondary"
-                        style={{ padding: '4px 10px', fontSize: 12 }}
-                        onClick={() =>
-                          void loadSkillDiff(
-                            selected.name,
-                            diffBaseVer || selectedVersions[1]?.version || selectedVersions[0].version,
-                            diffTargetVer || selectedVersions[0].version
-                          )
-                        }
-                      >
-                        Compare Diff
-                      </button>
-                    </div>
-                  )}
-
-                  {diffBaseVer && diffTargetVer && (
-                    <div style={{ marginBottom: 10 }}>
-                      {loadingDiff ? (
-                        <div className="banner">Loading diff v{diffBaseVer} → v{diffTargetVer}...</div>
-                      ) : (
-                        <SkillDiff
-                          baseVersion={diffBaseVer}
-                          targetVersion={diffTargetVer}
-                          baseContent={diffBaseContent}
-                          targetContent={diffTargetContent}
-                        />
-                      )}
-                    </div>
-                  )}
-
-                  <div style={{ display: 'grid', gap: 6 }}>
-                    {selectedVersions.map((v) => (
-                      <div
-                        key={v.version}
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          gap: 8,
-                          padding: '6px 10px',
-                          background: 'var(--ag-card)',
-                          border: '1px solid var(--ag-line)',
-                          borderRadius: 6,
-                          fontSize: 12,
-                        }}
-                      >
-                        <span className="mono" style={{ fontWeight: 600 }}>
-                          v{v.version}
-                        </span>
-                        <span className="mono" style={{ color: 'var(--ag-ink-3)', marginLeft: 'auto' }}>
-                          {v.digest.slice(0, 19)}...
-                        </span>
-                        {v.version !== selected.latestVersion && (
-                          <button
-                            className="btn secondary"
-                            style={{ padding: '2px 7px', fontSize: 11 }}
-                            onClick={() => void loadSkillDiff(selected.name, v.version, selected.latestVersion)}
-                          >
-                            Diff vs v{selected.latestVersion}
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          </aside>
+          <SkillInspectorDrawer
+            selected={selected}
+            me={me}
+            info={info}
+            sigReport={sigReport}
+            verifyingSig={verifyingSig}
+            signingSkill={signingSkill}
+            savingVisibility={savingVisibility}
+            selectedEvals={selectedEvals}
+            selectedFiles={selectedFiles}
+            selectedMd={selectedMd}
+            selectedVersions={selectedVersions}
+            loadingDetail={loadingDetail}
+            showRawMd={showRawMd}
+            copiedKey={copiedKey}
+            diffBaseVer={diffBaseVer}
+            diffTargetVer={diffTargetVer}
+            diffBaseContent={diffBaseContent}
+            diffTargetContent={diffTargetContent}
+            loadingDiff={loadingDiff}
+            onClose={() => setSelected(null)}
+            onVerifySignature={verifySkillSignature}
+            onSignSkill={signSkillNow}
+            onToggleVisibility={toggleEntityVisibility}
+            onAttachEval={attachSkillEval}
+            onDeprecate={deprecateSelectedSkill}
+            onCopyText={copyText}
+            onToggleRawMd={() => setShowRawMd((v) => !v)}
+            onCloseDiff={() => {
+              setDiffBaseVer('');
+              setDiffTargetVer('');
+            }}
+            onLoadDiff={loadSkillDiff}
+          />
         )}
 
         {selectedMcp && (
-          <aside className="inspector">
-            <div className="inspector-head">
-              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, minWidth: 0 }}>
-                {selectedMcp.iconUrl ? (
-                  <img className="mcp-icon" src={selectedMcp.iconUrl} alt={selectedMcp.title} />
-                ) : (
-                  <div className="mcp-icon-fallback">{selectedMcp.title.slice(0, 2).toUpperCase()}</div>
-                )}
-                <div style={{ minWidth: 0 }}>
-                  <h3 className="card-title">{selectedMcp.title}</h3>
-                  <div className="card-slug mono">
-                    {selectedMcp.name} · v{selectedMcp.version}
-                  </div>
-                </div>
-              </div>
-              <button className="btn secondary" onClick={() => setSelectedMcp(null)}>
-                ✕
-              </button>
-            </div>
-
-            <div className="inspector-body">
-              <div>
-                <div className="nav-section-label" style={{ paddingLeft: 0 }}>
-                  Visibility
-                </div>
-                <div
-                  style={{
-                    padding: '10px 12px',
-                    background: 'var(--ag-card-head)',
-                    border: '1px solid var(--ag-line)',
-                    borderRadius: 'var(--ag-radius-sm)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <div style={{ fontSize: 12.5, color: 'var(--ag-ink-2)' }}>
-                    {selectedMcp.isPublic ? (
-                      <>
-                        <span className="pill ok" style={{ marginRight: 8 }}>🌐 Public</span>
-                        Open to everyone
-                      </>
-                    ) : (
-                      <>
-                        <span className="pill warn" style={{ marginRight: 8 }}>🔒 Internal</span>
-                        Admins &amp; Operators only
-                      </>
-                    )}
-                  </div>
-                  {me?.canPublish && (
-                    <button
-                      className="btn secondary"
-                      style={{ padding: '4px 10px', fontSize: 12 }}
-                      disabled={savingVisibility}
-                      onClick={() => void toggleEntityVisibility('mcp', selectedMcp.name, !selectedMcp.isPublic)}
-                    >
-                      {savingVisibility ? 'Saving...' : selectedMcp.isPublic ? 'Make Internal' : 'Make Public'}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {selectedMcp.remoteUrl && (
-                <div>
-                  <div className="nav-section-label" style={{ paddingLeft: 0 }}>
-                    Endpoint ({selectedMcp.transport || 'http'})
-                  </div>
-                  <pre className="code-box">{selectedMcp.remoteUrl}</pre>
-                  <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-                    <button
-                      className="btn secondary"
-                      onClick={() => copyText('mcp-url', selectedMcp.remoteUrl || '')}
-                    >
-                      {copiedKey === 'mcp-url' ? 'Copied!' : 'Copy Endpoint URL'}
-                    </button>
-                    {selectedMcp.websiteUrl && (
-                      <a
-                        className="btn secondary"
-                        href={selectedMcp.websiteUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        style={{ textDecoration: 'none' }}
-                      >
-                        Open Portal ↗
-                      </a>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {selectedMcp.linkedSkills.length > 0 && (
-                <div>
-                  <div className="nav-section-label" style={{ paddingLeft: 0 }}>
-                    Linked Skills ({selectedMcp.linkedSkills.length})
-                  </div>
-                  <div className="chips">
-                    {selectedMcp.linkedSkills.map((sk) => (
-                      <button
-                        key={sk}
-                        className="chip skill mono"
-                        style={{ cursor: 'pointer' }}
-                        onClick={() => {
-                          setMcpFilter(selectedMcp.name);
-                          setNav('catalog');
-                          setSelectedMcp(null);
-                        }}
-                      >
-                        {sk}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div>
-                <div className="nav-section-label" style={{ paddingLeft: 0 }}>
-                  Edit Catalog Metadata Overlay
-                </div>
-                <div style={{ display: 'grid', gap: 10 }}>
-                  <div>
-                    <div className="kpi-label" style={{ marginBottom: 4 }}>Title</div>
-                    <input className="input" value={mcpEditTitle} onChange={(e) => setMcpEditTitle(e.target.value)} />
-                  </div>
-                  <div>
-                    <div className="kpi-label" style={{ marginBottom: 4 }}>Description</div>
-                    <textarea
-                      className="textarea"
-                      style={{ minHeight: 86, fontFamily: 'inherit' }}
-                      value={mcpEditDesc}
-                      onChange={(e) => setMcpEditDesc(e.target.value)}
-                    />
-                  </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                    <div>
-                      <div className="kpi-label" style={{ marginBottom: 4 }}>Category</div>
-                      <input className="input" value={mcpEditCategory} onChange={(e) => setMcpEditCategory(e.target.value)} />
-                    </div>
-                    <div>
-                      <div className="kpi-label" style={{ marginBottom: 4 }}>Owner</div>
-                      <input className="input" value={mcpEditOwner} onChange={(e) => setMcpEditOwner(e.target.value)} />
-                    </div>
-                  </div>
-                  <div>
-                    <div className="kpi-label" style={{ marginBottom: 4 }}>Tags (comma-separated)</div>
-                    <input className="input mono" value={mcpEditTags} onChange={(e) => setMcpEditTags(e.target.value)} />
-                  </div>
-                  <div>
-                    <div className="kpi-label" style={{ marginBottom: 4 }}>Internal Notes</div>
-                    <textarea
-                      className="textarea"
-                      style={{ minHeight: 70, fontFamily: 'inherit' }}
-                      placeholder="Optional operator notes or usage tips..."
-                      value={mcpEditNotes}
-                      onChange={(e) => setMcpEditNotes(e.target.value)}
-                    />
-                  </div>
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <button className="btn" disabled={savingMcp} onClick={() => void saveMcpOverride()}>
-                      {savingMcp ? 'Saving...' : 'Save Metadata'}
-                    </button>
-                    {selectedMcp.hasOverride && (
-                      <button className="btn danger" onClick={() => void resetMcpOverride()}>
-                        Reset to Registry
-                      </button>
-                    )}
-                    {selectedMcp.isCustom && me?.isAdmin && (
-                      <button className="btn danger" onClick={() => void deleteCustomMcpServer(selectedMcp.name)}>
-                        Delete Custom MCP
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </aside>
+          <McpInspectorDrawer
+            selectedMcp={selectedMcp}
+            me={me}
+            savingVisibility={savingVisibility}
+            copiedKey={copiedKey}
+            mcpEditTitle={mcpEditTitle}
+            mcpEditDesc={mcpEditDesc}
+            mcpEditCategory={mcpEditCategory}
+            mcpEditOwner={mcpEditOwner}
+            mcpEditTags={mcpEditTags}
+            mcpEditNotes={mcpEditNotes}
+            savingMcp={savingMcp}
+            onClose={() => setSelectedMcp(null)}
+            onToggleVisibility={toggleEntityVisibility}
+            onCopyText={copyText}
+            onSelectLinkedSkill={(mcpName) => {
+              setMcpFilter(mcpName);
+              setNav('catalog');
+              setSelectedMcp(null);
+            }}
+            onChangeTitle={setMcpEditTitle}
+            onChangeDesc={setMcpEditDesc}
+            onChangeCategory={setMcpEditCategory}
+            onChangeOwner={setMcpEditOwner}
+            onChangeTags={setMcpEditTags}
+            onChangeNotes={setMcpEditNotes}
+            onSaveOverride={saveMcpOverride}
+            onResetOverride={resetMcpOverride}
+            onDeleteCustomMcp={deleteCustomMcpServer}
+          />
         )}
       </div>
 
