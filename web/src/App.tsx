@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createHubClient,
   type CallerMe,
@@ -42,14 +42,18 @@ import {
   ApprovalsIcon,
   ConnectIcon,
   DraftsIcon,
+  GlobeIcon,
   GraphIcon,
   HomeIcon,
+  LockIcon,
   LogoutIcon,
   McpIcon,
+  MoonIcon,
   PluginsIcon,
   SettingsIcon,
   SidebarToggleIcon,
   SkillsIcon,
+  SunIcon,
 } from './views/NavIcons';
 
 const TEMPLATE_SKILL = `---
@@ -652,8 +656,12 @@ export function App() {
     return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   }, [catalog]);
 
+  const deferredSkillQuery = useDeferredValue(skillQuery);
+  const deferredPluginQuery = useDeferredValue(pluginQuery);
+  const deferredMcpQuery = useDeferredValue(mcpQuery);
+
   const filteredCatalog = useMemo(() => {
-    const q = skillQuery.trim().toLowerCase();
+    const q = deferredSkillQuery.trim().toLowerCase();
     return catalog.filter((s) => {
       if (skillVisFilter === 'public' && !s.isPublic) return false;
       if (skillVisFilter === 'internal' && s.isPublic) return false;
@@ -663,7 +671,7 @@ export function App() {
       const hay = `${s.name} ${s.title} ${s.description} ${s.tags.join(' ')} ${s.mcpServers.join(' ')}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [catalog, skillQuery, skillVisFilter, mcpFilter, skillTagFilter]);
+  }, [catalog, deferredSkillQuery, skillVisFilter, mcpFilter, skillTagFilter]);
 
   const allPluginTags = useMemo(() => {
     const counts = new Map<string, number>();
@@ -676,7 +684,7 @@ export function App() {
   }, [plugins]);
 
   const filteredPlugins = useMemo(() => {
-    const q = pluginQuery.trim().toLowerCase();
+    const q = deferredPluginQuery.trim().toLowerCase();
     return plugins.filter((p) => {
       if (pluginTagFilter && !p.tags.includes(pluginTagFilter)) return false;
       if (!q) return true;
@@ -684,7 +692,7 @@ export function App() {
         .toLowerCase()
         .includes(q);
     });
-  }, [plugins, pluginQuery, pluginTagFilter]);
+  }, [plugins, deferredPluginQuery, pluginTagFilter]);
 
   const mcpCategories = useMemo(() => {
     const counts = new Map<string, number>();
@@ -706,7 +714,7 @@ export function App() {
   }, [mcpCatalog]);
 
   const filteredMcp = useMemo(() => {
-    const q = mcpQuery.trim().toLowerCase();
+    const q = deferredMcpQuery.trim().toLowerCase();
     return mcpCatalog.filter((m) => {
       if (mcpCategoryFilter && (m.category || 'uncategorized') !== mcpCategoryFilter) return false;
       if (mcpTagFilter && !m.tags.includes(mcpTagFilter)) return false;
@@ -715,7 +723,7 @@ export function App() {
       const hay = `${m.name} ${m.title} ${m.description} ${m.category || ''} ${m.tags.join(' ')} ${m.toolCategories.join(' ')}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [mcpCatalog, mcpQuery, mcpCategoryFilter, mcpTagFilter, mcpOnlyLinked]);
+  }, [mcpCatalog, deferredMcpQuery, mcpCategoryFilter, mcpTagFilter, mcpOnlyLinked]);
 
   const copyText = (key: string, text: string) => {
     void navigator.clipboard.writeText(text);
@@ -1035,7 +1043,7 @@ export function App() {
             onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
             title="Toggle light/dark theme"
           >
-            {theme === 'dark' ? '☀ Light' : '☾ Dark'}
+            {theme === 'dark' ? <><SunIcon /> Light</> : <><MoonIcon /> Dark</>}
           </button>
           {me ? (
             <button
@@ -1619,7 +1627,7 @@ export function App() {
                             </span>
                           ))}
                           <span className={`card-foot-vis ${s.isPublic ? 'pub' : 'int'}`}>
-                            {s.isPublic ? '🌐 Public' : '🔒 Internal'}
+                            {s.isPublic ? <><GlobeIcon /> Public</> : <><LockIcon /> Internal</>}
                           </span>
                           {s.signatureDigest && <span className="card-foot-signed">✓ Signed</span>}
                           <button
@@ -1690,7 +1698,7 @@ export function App() {
                       </div>
                       <div className="card-foot">
                         <span className={`card-foot-vis ${s.isPublic ? 'pub' : 'int'}`}>
-                          {s.isPublic ? '🌐 Public' : '🔒 Internal'}
+                          {s.isPublic ? <><GlobeIcon /> Public</> : <><LockIcon /> Internal</>}
                         </span>
                         <span className="card-foot-meta">
                           {s.signatureDigest && <span className="card-foot-signed">✓ Signed</span>}
@@ -1837,7 +1845,7 @@ export function App() {
                         </div>
                         <div className="card-foot">
                           <span className={`card-foot-vis ${p.isPublic ? 'pub' : 'int'}`}>
-                            {p.isPublic ? '🌐 Public' : '🔒 Internal'}
+                            {p.isPublic ? <><GlobeIcon /> Public</> : <><LockIcon /> Internal</>}
                           </span>
                           <span className="card-foot-meta">
                             {p.signatureDigest && <span className="card-foot-signed">✓ Signed</span>}
@@ -2000,7 +2008,7 @@ export function App() {
                       </div>
                       <div className="card-foot">
                         <span className={`card-foot-vis ${m.isPublic ? 'pub' : 'int'}`}>
-                          {m.isPublic ? '🌐 Public' : '🔒 Internal'}
+                          {m.isPublic ? <><GlobeIcon /> Public</> : <><LockIcon /> Internal</>}
                         </span>
                         <span className="card-foot-meta">
                           {m.category && <span>{m.category}</span>}

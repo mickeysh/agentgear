@@ -1,4 +1,6 @@
 import { type CallerMe, type McpCatalogServer } from '../api/client';
+import { useDialogFocus } from '../hooks/useDialogFocus';
+import { CloseIcon, GlobeIcon, LockIcon } from './NavIcons';
 
 export type McpAuthTypeOption =
   | 'oauth2'
@@ -61,8 +63,16 @@ export function McpInspectorDrawer({
   onResetOverride,
   onDeleteCustomMcp,
 }: McpInspectorDrawerProps) {
+  const drawerRef = useDialogFocus<HTMLElement>(onClose);
   return (
-    <aside className="inspector">
+    <aside
+      ref={drawerRef}
+      tabIndex={-1}
+      role="dialog"
+      aria-modal="true"
+      aria-label={`MCP server inspector: ${selectedMcp.title}`}
+      className="inspector"
+    >
       <div className="inspector-head">
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, minWidth: 0 }}>
           {selectedMcp.iconUrl ? (
@@ -77,8 +87,8 @@ export function McpInspectorDrawer({
             </div>
           </div>
         </div>
-        <button className="btn secondary" onClick={onClose}>
-          ✕
+        <button type="button" className="btn secondary" aria-label="Close drawer" onClick={onClose}>
+          <CloseIcon />
         </button>
       </div>
 
@@ -103,12 +113,12 @@ export function McpInspectorDrawer({
             <div style={{ fontSize: 12.5, color: 'var(--ag-ink-2)' }}>
               {selectedMcp.isPublic ? (
                 <>
-                  <span className="pill ok" style={{ marginRight: 8 }}>🌐 Public</span>
+                  <span className="pill ok" style={{ marginRight: 8 }}><GlobeIcon /> Public</span>
                   Open to everyone
                 </>
               ) : (
                 <>
-                  <span className="pill warn" style={{ marginRight: 8 }}>🔒 Internal</span>
+                  <span className="pill warn" style={{ marginRight: 8 }}><LockIcon /> Internal</span>
                   Admins &amp; Operators only
                 </>
               )}
@@ -305,15 +315,23 @@ export function AddMcpDrawer({
   onChangeDesc,
   onSubmit,
 }: AddMcpDrawerProps) {
+  const drawerRef = useDialogFocus<HTMLElement>(onClose);
   return (
-    <aside className="inspector">
+    <aside
+      ref={drawerRef}
+      tabIndex={-1}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Add MCP Server"
+      className="inspector"
+    >
       <div className="inspector-head">
         <div style={{ minWidth: 0 }}>
           <h3 className="card-title">Add MCP Server</h3>
           <div className="card-slug mono">Register custom Streamable HTTP / SSE MCP server</div>
         </div>
-        <button className="btn secondary" onClick={onClose}>
-          ✕
+        <button type="button" className="btn secondary" aria-label="Close drawer" onClick={onClose}>
+          <CloseIcon />
         </button>
       </div>
       <div className="inspector-body">

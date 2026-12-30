@@ -8,6 +8,8 @@ import {
 import { SkillEvalsSection, type EvalRecordItem } from '../EcosystemViews';
 import { SkillDiff } from '../SkillDiff';
 import { SkillMarkdown } from '../SkillMarkdown';
+import { useDialogFocus } from '../hooks/useDialogFocus';
+import { CloseIcon, GlobeIcon, LockIcon } from './NavIcons';
 
 export interface SkillInspectorDrawerProps {
   selected: CatalogSkill;
@@ -79,8 +81,16 @@ export function SkillInspectorDrawer({
   onCloseDiff,
   onLoadDiff,
 }: SkillInspectorDrawerProps) {
+  const drawerRef = useDialogFocus<HTMLElement>(onClose);
   return (
-    <aside className="inspector">
+    <aside
+      ref={drawerRef}
+      tabIndex={-1}
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Skill inspector: ${selected.title}`}
+      className="inspector"
+    >
       <div className="inspector-head">
         <div style={{ minWidth: 0 }}>
           <h3 className="card-title">{selected.title}</h3>
@@ -88,8 +98,8 @@ export function SkillInspectorDrawer({
             {selected.name} · v{selected.latestVersion} · {selected.origin}
           </div>
         </div>
-        <button className="btn secondary" onClick={onClose}>
-          ✕
+        <button type="button" className="btn secondary" aria-label="Close drawer" onClick={onClose}>
+          <CloseIcon />
         </button>
       </div>
       <div className="inspector-body">
@@ -191,12 +201,12 @@ export function SkillInspectorDrawer({
             <div style={{ fontSize: 12.5, color: 'var(--ag-ink-2)' }}>
               {selected.isPublic ? (
                 <>
-                  <span className="pill ok" style={{ marginRight: 8 }}>🌐 Public</span>
+                  <span className="pill ok" style={{ marginRight: 8 }}><GlobeIcon /> Public</span>
                   Open to everyone
                 </>
               ) : (
                 <>
-                  <span className="pill warn" style={{ marginRight: 8 }}>🔒 Internal</span>
+                  <span className="pill warn" style={{ marginRight: 8 }}><LockIcon /> Internal</span>
                   Admins &amp; Operators only
                 </>
               )}

@@ -1787,3 +1787,31 @@ code, pre, .mono { font-family: var(--ag-font-mono); }
   font-size: 11px;
   color: var(--ag-ink-3);
 }
+
+/* Inline monochrome SVG icons & accessible focus on drawers */
+.inline-icon {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: -0.14em;
+}
+
+.card-foot-vis {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.inspector:focus {
+  outline: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

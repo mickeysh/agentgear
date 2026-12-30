@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { BulkActionBar } from './BulkActionBar';
 import { TagFilterBar } from './TagFilterBar';
+import { GlobeIcon, LockIcon } from './views/NavIcons';
 
 export interface RegisteredAgent {
   id: string;
@@ -193,7 +194,7 @@ export function AgentsView(props: {
               </div>
               <div className="card-foot">
                 <span className={`card-foot-vis ${a.isPublic ? 'pub' : 'int'}`}>
-                  {a.isPublic ? '🌐 Public' : '🔒 Internal'}
+                  {a.isPublic ? <><GlobeIcon /> Public</> : <><LockIcon /> Internal</>}
                 </span>
                 <span className="card-foot-meta">
                   <span>A2A</span>

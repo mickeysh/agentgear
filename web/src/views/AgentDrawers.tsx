@@ -1,5 +1,7 @@
 import { type CallerMe, type CatalogSkill, type McpCatalogServer } from '../api/client';
 import { type RegisteredAgent } from '../EcosystemViews';
+import { useDialogFocus } from '../hooks/useDialogFocus';
+import { CloseIcon, GlobeIcon, LockIcon } from './NavIcons';
 
 export interface AgentInspectorDrawerProps {
   selectedAgent: RegisteredAgent;
@@ -24,8 +26,16 @@ export function AgentInspectorDrawer({
   onEditAgent,
   onDeleteAgent,
 }: AgentInspectorDrawerProps) {
+  const drawerRef = useDialogFocus<HTMLElement>(onClose);
   return (
-    <aside className="inspector">
+    <aside
+      ref={drawerRef}
+      tabIndex={-1}
+      role="dialog"
+      aria-modal="true"
+      aria-label={`A2A agent inspector: ${selectedAgent.name}`}
+      className="inspector"
+    >
       <div className="inspector-head">
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, minWidth: 0 }}>
           <div className="mcp-icon-fallback">{selectedAgent.name.slice(0, 2).toUpperCase()}</div>
@@ -36,8 +46,8 @@ export function AgentInspectorDrawer({
             </div>
           </div>
         </div>
-        <button className="btn secondary" onClick={onClose}>
-          ✕
+        <button type="button" className="btn secondary" aria-label="Close drawer" onClick={onClose}>
+          <CloseIcon />
         </button>
       </div>
       <div className="inspector-body">
@@ -65,12 +75,12 @@ export function AgentInspectorDrawer({
             <div style={{ fontSize: 12.5, color: 'var(--ag-ink-2)' }}>
               {selectedAgent.isPublic ? (
                 <>
-                  <span className="pill ok" style={{ marginRight: 8 }}>🌐 Public</span>
+                  <span className="pill ok" style={{ marginRight: 8 }}><GlobeIcon /> Public</span>
                   Open to everyone
                 </>
               ) : (
                 <>
-                  <span className="pill warn" style={{ marginRight: 8 }}>🔒 Internal</span>
+                  <span className="pill warn" style={{ marginRight: 8 }}><LockIcon /> Internal</span>
                   Admins &amp; Operators only
                 </>
               )}
@@ -215,15 +225,23 @@ export function RegisterAgentDrawer({
   onToggleMcp,
   onSubmit,
 }: RegisterAgentDrawerProps) {
+  const drawerRef = useDialogFocus<HTMLElement>(onClose);
   return (
-    <aside className="inspector">
+    <aside
+      ref={drawerRef}
+      tabIndex={-1}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Register or Import A2A Agent"
+      className="inspector"
+    >
       <div className="inspector-head">
         <div style={{ minWidth: 0 }}>
           <h3 className="card-title">Register / Import A2A Agent</h3>
           <div className="card-slug mono">/.well-known/agent-card.json</div>
         </div>
-        <button className="btn secondary" onClick={onClose}>
-          ✕
+        <button type="button" className="btn secondary" aria-label="Close drawer" onClick={onClose}>
+          <CloseIcon />
         </button>
       </div>
       <div className="inspector-body">

@@ -5,6 +5,8 @@ import {
   type PluginBundle,
   type SignatureVerifyReport,
 } from '../api/client';
+import { useDialogFocus } from '../hooks/useDialogFocus';
+import { CloseIcon, GlobeIcon, LockIcon } from './NavIcons';
 
 export interface PluginInspectorDrawerProps {
   selectedPlugin: PluginBundle;
@@ -33,8 +35,16 @@ export function PluginInspectorDrawer({
   onToggleVisibility,
   onEditPlugin,
 }: PluginInspectorDrawerProps) {
+  const drawerRef = useDialogFocus<HTMLElement>(onClose);
   return (
-    <aside className="inspector">
+    <aside
+      ref={drawerRef}
+      tabIndex={-1}
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Plugin bundle inspector: ${selectedPlugin.title}`}
+      className="inspector"
+    >
       <div className="inspector-head">
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, minWidth: 0 }}>
           <div className="mcp-icon-fallback">{selectedPlugin.title.slice(0, 2).toUpperCase()}</div>
@@ -45,8 +55,8 @@ export function PluginInspectorDrawer({
             </div>
           </div>
         </div>
-        <button className="btn secondary" onClick={onClose}>
-          ✕
+        <button type="button" className="btn secondary" aria-label="Close drawer" onClick={onClose}>
+          <CloseIcon />
         </button>
       </div>
       <div className="inspector-body">
@@ -172,12 +182,12 @@ export function PluginInspectorDrawer({
             <div style={{ fontSize: 12.5, color: 'var(--ag-ink-2)' }}>
               {selectedPlugin.isPublic ? (
                 <>
-                  <span className="pill ok" style={{ marginRight: 8 }}>🌐 Public</span>
+                  <span className="pill ok" style={{ marginRight: 8 }}><GlobeIcon /> Public</span>
                   Open to everyone
                 </>
               ) : (
                 <>
-                  <span className="pill warn" style={{ marginRight: 8 }}>🔒 Internal</span>
+                  <span className="pill warn" style={{ marginRight: 8 }}><LockIcon /> Internal</span>
                   Admins &amp; Operators only
                 </>
               )}
@@ -240,15 +250,23 @@ export function PluginBuilderDrawer({
   onChangeIsPublic,
   onSubmit,
 }: PluginBuilderDrawerProps) {
+  const drawerRef = useDialogFocus<HTMLElement>(onClose);
   return (
-    <aside className="inspector">
+    <aside
+      ref={drawerRef}
+      tabIndex={-1}
+      role="dialog"
+      aria-modal="true"
+      aria-label="New Plugin Bundle"
+      className="inspector"
+    >
       <div className="inspector-head">
         <div style={{ minWidth: 0 }}>
           <h3 className="card-title">New Plugin Bundle</h3>
           <div className="card-slug mono">application/vnd.agentpackage.plugin.v1</div>
         </div>
-        <button className="btn secondary" onClick={onClose}>
-          ✕
+        <button type="button" className="btn secondary" aria-label="Close drawer" onClick={onClose}>
+          <CloseIcon />
         </button>
       </div>
       <div className="inspector-body">

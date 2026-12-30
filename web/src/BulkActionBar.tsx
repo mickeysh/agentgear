@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { GlobeIcon, LockIcon } from './views/NavIcons';
 
 interface BulkActionBarProps {
   selectedCount: number;
@@ -26,7 +27,9 @@ export function BulkActionBar({
   return (
     <div className="bulk-action-bar">
       <div className="bulk-action-left">
-        <span className="pill accent">{selectedCount} selected</span>
+        <span className="pill accent" role="status" aria-atomic="true">
+          {selectedCount} {selectedCount === 1 ? 'item' : 'items'} selected
+        </span>
         {selectedCount < filteredCount && (
           <button type="button" className="btn secondary" style={{ padding: '4px 10px', fontSize: 12 }} onClick={onSelectAll}>
             Select all ({filteredCount})
@@ -44,7 +47,7 @@ export function BulkActionBar({
           disabled={busy}
           onClick={onMakePublic}
         >
-          🌐 Make Public
+          <GlobeIcon /> Make Public
         </button>
         <button
           type="button"
@@ -53,7 +56,7 @@ export function BulkActionBar({
           disabled={busy}
           onClick={onMakeInternal}
         >
-          🔒 Make Internal
+          <LockIcon /> Make Internal
         </button>
         {extraActions}
       </div>
